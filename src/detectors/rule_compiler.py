@@ -9,8 +9,9 @@ from datetime import UTC, datetime
 
 from src.config.constants import DEFAULT_CHECK_INTERVAL_MINUTES, DEFAULT_COOLDOWN_MINUTES
 from src.detectors.comparators import parse_localized_float
-from src.detectors.llm_gateway import AlertLLMGateway
+from src.detectors.llm_gateway import AlertLLMGateway, call_llm_structured
 from src.domain.enums import (
+    AiBrainTier,
     ChannelType,
     ComparisonOperator,
     DetectorType,
@@ -73,6 +74,20 @@ def _coerce_enum(enum_cls: type, raw: str, default: object) -> object:
     return default
 
 
+def _detect_currency_unit(lower_prompt: str) -> str:
+    if "€" in lower_prompt or "euro" in lower_prompt or " eur" in lower_prompt:
+        return "€"
+    if "$" in lower_prompt or "usd" in lower_prompt or "dollar" in lower_prompt:
+        return "$"
+    if "£" in lower_prompt or "gbp" in lower_prompt:
+        return "£"
+    if "chf" in lower_prompt:
+        return "CHF"
+    if "%" in lower_prompt or "prozent" in lower_prompt:
+        return "%"
+    return ""
+
+
 class AlertRuleCompiler:
     """Kompiliert Freitext-Aufträge in saubere, validierte `AlertRule`-Objekte."""
 
@@ -88,15 +103,22 @@ class AlertRuleCompiler:
         self,
         user_prompt: str,
         notify_email: str = "",
+        *,
+        ai_tier: AiBrainTier = AiBrainTier.STANDARD,
+        ai_allow_paid: bool = False,
     ) -> CompiledAlertDraft:
         """Erzeugt einen strukturierten Regel-Entwurf per KI oder lokaler Heuristik."""
+        _ = notify_email
         clean_prompt = validate_user_prompt(user_prompt)
         if self._llm is not None:
             try:
-                draft = self._llm.generate_structured(
+                draft = call_llm_structured(
+                    self._llm,
                     prompt=f"Benutzerwunsch:\n{clean_prompt}",
                     system_instruction=self._compiler_prompt or "Übersetze den Wunsch in eine präzise Alert-Regel.",
                     schema_cls=CompiledAlertDraft,
+                    tier=ai_tier.value,
+                    allow_paid=ai_allow_paid,
                 )
                 if (
                     draft.detector_type == DetectorType.PRICE_THRESHOLD.value
@@ -117,6 +139,8 @@ class AlertRuleCompiler:
         notify_on_first_match: bool = True,
         cooldown_minutes: int = DEFAULT_COOLDOWN_MINUTES,
         existing_id: str | None = None,
+        ai_tier: AiBrainTier = AiBrainTier.STANDARD,
+        ai_allow_paid: bool = False,
     ) -> AlertRule:
         """Baut aus einem Entwurf eine vollständig validierte, sofort ausführbare `AlertRule`."""
         clean_prompt = validate_user_prompt(user_prompt)
@@ -161,6 +185,8 @@ class AlertRuleCompiler:
             notify_on_first_match=notify_on_first_match,
             notify_email=clean_email,
             channels=(ChannelType.EMAIL,),
+            ai_tier=ai_tier,
+            ai_allow_paid=bool(ai_allow_paid),
             next_check_at=now_iso,
             created_at=now_iso,
             updated_at=now_iso,
@@ -168,17 +194,20 @@ class AlertRuleCompiler:
 
     @staticmethod
     def _heuristic_draft(prompt: str) -> CompiledAlertDraft:
-        """Deterministischer Offline-Fallback für Wetter-, URL- und Angebots-Wächter."""
+        """Deterministischer Offline-Fallback für Wetter-, Preis-/Flug-, URL- und Angebots-Wächter."""
         lower = prompt.lower()
         url_match = _URL_IN_TEXT_RE.search(prompt)
         found_url = url_match.group(0).rstrip(".,;)") if url_match else ""
-        number_val = parse_localized_float(prompt)
+        detected_unit = _detect_currency_unit(lower)
+        op = "<=" if any(w in lower for w in ("unter", "kleiner", "maximal", "bis ", "sinkt", "fällt", "faellt", "<=")) else ">="
 
-        op = "<=" if any(w in lower for w in ("unter", "kleiner", "maximal", "bis ", "sinkt", "<=")) else ">="
         if any(w in lower for w in ("temperatur", "grad", "°c", "wetter", "frost", "hitze", "wind")):
             city_match = _CITY_PREPOSITION_RE.search(prompt)
             city = city_match.group(1).strip() if city_match else "Berlin"
-            target = number_val if number_val is not None else 20.0
+            wx_val = parse_localized_float(prompt, "°C", strict_unit=True)
+            if wx_val is None:
+                wx_val = parse_localized_float(prompt)
+            target = wx_val if wx_val is not None else 20.0
             return CompiledAlertDraft(
                 title=f"Weather Alert: {city} ({op} {target:g} °C)",
                 detector_type=DetectorType.WEATHER_THRESHOLD.value,
@@ -192,15 +221,31 @@ class AlertRuleCompiler:
                 suggested_interval_minutes=15,
             )
 
-        if found_url and number_val is not None and any(w in lower for w in ("€", "euro", "preis", "usd", "kurs")):
+        is_apartment_search = any(w in lower for w in ("wohnung", "mietwohnung", "immobilie", "inserat", "kleinanzeigen"))
+        is_price_or_flight = any(
+            w in lower for w in ("preis", "flug", "flight", "ryanair", "kurs", "aktie", "etf", "goldpreis", "bitcoin", "beitragssatz")
+        )
+        price_val = (
+            parse_localized_float(prompt, detected_unit, strict_unit=True)
+            if detected_unit
+            else parse_localized_float(prompt)
+        )
+        if not is_apartment_search and (
+            (found_url and price_val is not None and (detected_unit or is_price_or_flight))
+            or (is_price_or_flight and (price_val is not None or is_pure_value_change_intent(prompt)))
+        ):
+            target_val = None if is_pure_value_change_intent(prompt) else price_val
+            clean_query = _URL_IN_TEXT_RE.sub("", prompt).strip()[:160]
+            title_val = f" ({op} {target_val:g} {detected_unit})".replace("  )", ")") if target_val is not None else ""
             return CompiledAlertDraft(
-                title=f"Price Alert ({op} {number_val:g})",
+                title=f"Price Alert{title_val}" if found_url else f"{clean_query[:65]}{title_val}"[:90],
                 detector_type=DetectorType.PRICE_THRESHOLD.value,
                 condition_description=prompt,
+                search_query="" if found_url else clean_query,
                 target_url=found_url,
                 operator=op,
-                target_value=number_val,
-                unit="€" if ("€" in lower or "euro" in lower) else "",
+                target_value=target_val,
+                unit=detected_unit or ("€" if "flug" in lower or "ryanair" in lower else ""),
                 trigger_mode=TriggerMode.ON_STATE_CHANGE.value,
                 suggested_interval_minutes=30,
             )

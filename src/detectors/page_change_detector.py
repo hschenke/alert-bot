@@ -7,7 +7,7 @@ import hashlib
 from src.detectors.comparators import evaluate_text_operator
 from src.detectors.diagnostics import CheckTraceBuilder
 from src.detectors.http_client import SafeHttpFetcher, extract_clean_html_text
-from src.detectors.llm_gateway import AlertLLMGateway
+from src.detectors.llm_gateway import AlertLLMGateway, call_llm_structured
 from src.domain.enums import ComparisonOperator
 from src.domain.exceptions import DetectorExecutionError
 from src.domain.models import AlertRule, DetectorFinding
@@ -119,10 +119,13 @@ class PageChangeDetector:
             f"Relevante Bedingung: {rule.condition_description}\n"
             f"Aktueller Seitentext ({final_url}):\n{clean_text[:6000]}"
         )
-        res = self._llm.generate_structured(
+        res = call_llm_structured(
+            self._llm,
             prompt=prompt,
             system_instruction=self._system_prompt or "Prüfe, ob die relevante Änderung eingetreten ist.",
             schema_cls=AiChangeEvaluation,
+            tier=rule.ai_tier.value,
+            allow_paid=rule.ai_allow_paid,
         )
         badge = res.extracted_status.strip() or ("Relevante Änderung" if res.relevant_change else "Irrelevante Änderung")
         trace.llm_status = badge[:80]

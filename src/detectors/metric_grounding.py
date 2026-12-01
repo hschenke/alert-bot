@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import date
 from urllib.parse import urlparse
 
 from src.detectors.comparators import (
     extract_all_unit_values,
     format_number_de,
     parse_localized_float,
+)
+from src.detectors.date_constraints import (
+    extract_non_teaser_unit_values,
+    text_mentions_all_dates,
+    text_mentions_date,
 )
 from src.domain.models import AlertRule, DiscoveredItem
 
@@ -69,6 +75,10 @@ def infer_unit_from_text(text: str) -> str:
         return "%"
     if "€" in text or "euro" in text.lower():
         return "€"
+    if "£" in text or "gbp" in text.lower():
+        return "£"
+    if "chf" in text.lower():
+        return "CHF"
     return ""
 
 
@@ -86,7 +96,7 @@ def is_low_signal_metric_source(hit: DiscoveredItem) -> bool:
 
 
 def build_relaxed_metric_query(query: str) -> str:
-    """Erzeugt eine prägnantere Fallback-Suchanfrage ohne Füllwörter/überlange Wortendungen."""
+    """Erzeugt eine prägnantere Fallback-Suchanfrage ohne Füllwörter/überlange Wortendungen (Daten bleiben erhalten)."""
     clean = " ".join((query or "").split())
     if not clean:
         return ""
@@ -109,36 +119,46 @@ def rank_relevant_hits(
     search_hits: list[DiscoveredItem],
     query: str,
     explicit_unit: str = "",
+    target_dates: tuple[date, ...] = (),
 ) -> list[tuple[DiscoveredItem, int]]:
-    """Filtert und priorisiert Suchtreffer (direkte Webseiten vor News/Wikipedia, inkl. URL-Terms)."""
+    """Filtert und priorisiert Suchtreffer (exaktes Zieldatum & direkte Webseiten vor generischen Seiten)."""
     terms = extract_query_terms(query)
     min_required = 1 if len(terms) <= 2 else 2
-    scored: list[tuple[int, int, int, int, int, DiscoveredItem]] = []
+    scored: list[tuple[int, int, int, int, int, int, DiscoveredItem]] = []
     for idx, hit in enumerate(search_hits):
         text_no_url = f"{hit.title} — {hit.summary}".strip(" —")
         searchable = f"{text_no_url} {hit.url}".lower()
         term_hits = count_term_matches(searchable, terms)
         is_ai_grounding = hit.source_tool.strip().lower() == "gemini_google_search" and bool(hit.url)
-        if terms and term_hits < min_required and not is_ai_grounding:
+        has_exact_date = int(bool(target_dates) and text_mentions_all_dates(searchable, target_dates))
+        if terms and term_hits < min_required and not is_ai_grounding and not has_exact_date:
             continue
         is_direct = int(not is_low_signal_metric_source(hit))
         unit_hint = explicit_unit or infer_unit_from_text(text_no_url)
-        has_unit_val = int(bool(unit_hint and extract_all_unit_values(text_no_url, unit_hint)))
+        if target_dates and unit_hint:
+            has_unit_val = int(bool(extract_non_teaser_unit_values(text_no_url, unit_hint)))
+        else:
+            has_unit_val = int(bool(unit_hint and extract_all_unit_values(text_no_url, unit_hint)))
         has_recency = int(any(w in text_no_url.lower() for w in ("aktuell", "derzeit", "2026", "2027")))
-        effective_hits = max(term_hits, 1) if is_ai_grounding else term_hits
-        scored.append((is_direct, effective_hits, has_unit_val, has_recency, -idx, hit))
+        effective_hits = max(term_hits, 1) if (is_ai_grounding or has_exact_date) else term_hits
+        scored.append((has_exact_date, is_direct, effective_hits, has_unit_val, has_recency, -idx, hit))
     scored.sort(reverse=True)
-    return [(hit, term_hits) for _dir, term_hits, _uv, _rec, _neg, hit in scored]
+    return [(hit, term_hits) for _dt, _dir, term_hits, _uv, _rec, _neg, hit in scored]
 
 
-def extract_focused_page_excerpt(page_text: str, query: str, max_chars: int = 6000) -> str:
-    """Kombiniert Seitenanfang mit Schlüsselwort-Fenstern, damit Tabellen weiter unten nicht abgeschnitten werden."""
+def extract_focused_page_excerpt(
+    page_text: str,
+    query: str,
+    max_chars: int = 6000,
+    target_dates: tuple[date, ...] = (),
+) -> str:
+    """Kombiniert Seitenanfang mit Schlüsselwort-/Datums-Fenstern, damit Tabellen weiter unten erhalten bleiben."""
     if len(page_text) <= max_chars:
         return page_text
 
     head_len = min(2200, max_chars // 2)
     terms = extract_query_terms(query)
-    if not terms:
+    if not terms and not target_dates:
         return page_text[:max_chars]
 
     lower = page_text.lower()
@@ -148,11 +168,13 @@ def extract_focused_page_excerpt(page_text: str, query: str, max_chars: int = 60
     step = 450
     while pos < len(page_text):
         end = min(len(page_text), pos + 1100)
+        raw_chunk = page_text[pos:end]
         chunk = lower[pos:end]
         matches = sum(1 for st in stems if st in chunk)
-        if matches > 0:
+        date_bonus = sum(6 for dt in target_dates if text_mentions_date(raw_chunk, dt))
+        if matches > 0 or date_bonus > 0:
             has_num = 1 if _DIGIT_RE.search(chunk) else 0
-            windows.append((matches * 3 + has_num, pos, end))
+            windows.append((matches * 3 + date_bonus + has_num, pos, end))
         pos += step
 
     if not windows:
@@ -179,16 +201,16 @@ def extract_focused_page_excerpt(page_text: str, query: str, max_chars: int = 60
 
 
 def is_implausible_outlier(value: float, unit: str, rule: AlertRule) -> bool:
-    """Erkennt offensichtlich unplausible Prozent-Ausreißer (z. B. 226 % bei Ziel 2,18 % oder Jahreszahlen)."""
-    if not is_percent_unit(unit):
-        return False
-    if value.is_integer() and 1990 <= int(value) <= 2099:
-        return True
-    prev_val = parse_localized_float(rule.last_value_text)
-    ref = rule.threshold.target_value if rule.threshold.target_value is not None else prev_val
-    if ref is not None and 0 < abs(ref) < 25 and abs(value) > 50:
-        return True
-    return ref is None and abs(value) > 100
+    """Erkennt offensichtlich unplausible Prozent- oder Jahreszahl-Ausreißer."""
+    if is_percent_unit(unit):
+        if value.is_integer() and 1990 <= int(value) <= 2099:
+            return True
+        prev_val = parse_localized_float(rule.last_value_text)
+        ref = rule.threshold.target_value if rule.threshold.target_value is not None else prev_val
+        if ref is not None and 0 < abs(ref) < 25 and abs(value) > 50:
+            return True
+        return ref is None and abs(value) > 100
+    return bool(not unit.strip() and value.is_integer() and 1990 <= int(value) <= 2099)
 
 
 def is_grounded_in_text(value: float, text: str) -> bool:
@@ -209,10 +231,13 @@ def find_grounded_hit(
     value: float,
     hits: list[DiscoveredItem],
     explicit_unit: str,
+    target_dates: tuple[date, ...] = (),
 ) -> DiscoveredItem | None:
-    """Ordnet einen extrahierten Zahlenwert exakt dem belegenden Suchtreffer samt Einheit zu."""
+    """Ordnet einen extrahierten Zahlenwert exakt dem belegenden Suchtreffer samt Einheit & Zieldatum zu."""
     for hit in hits:
         hit_text = f"{hit.title} — {hit.summary}"
+        if target_dates and not text_mentions_all_dates(f"{hit_text} {hit.url}", target_dates):
+            continue
         if not is_grounded_in_text(value, hit_text):
             continue
         if explicit_unit:

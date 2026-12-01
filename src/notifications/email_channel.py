@@ -57,30 +57,6 @@ class EmailNotificationChannel:
         subject = f"Alert: {event.headline[:95]}"
         return self._send_via_resend(recipient, subject, html_body)
 
-    def send_test_email(self, override_recipient: str = "") -> tuple[bool, str]:
-        """Versendet eine kurze Funktions-Testmail aus dem Einstellungs-Tab."""
-        raw_to = override_recipient.strip() or self._settings.email_to.strip()
-        if not raw_to:
-            return False, "Keine Ziel-E-Mail-Adresse angegeben."
-        try:
-            recipient = validate_email_address(raw_to)
-        except InputValidationError as exc:
-            return False, str(exc)
-
-        if not self.is_configured():
-            return False, "Kein gültiger RESEND_API_KEY konfiguriert."
-
-        html_body = (
-            "<div style='font-family:sans-serif;padding:20px;'>"
-            "<h2>✅ Alert-Bot E-Mail-Test erfolgreich</h2>"
-            "<p>Dein E-Mail-Kanal (<b>Resend</b>) ist einsatzbereit und sendet künftige "
-            "Alarme zuverlässig an dieses Postfach.</p></div>"
-        )
-        ok = self._send_via_resend(recipient, "✅ Alert-Bot: Test-Benachrichtigung", html_body)
-        if ok:
-            return True, f"Test-E-Mail erfolgreich an {mask_email_for_log(recipient)} gesendet."
-        return False, "Versand fehlgeschlagen – bitte RESEND_API_KEY und Absenderadresse prüfen."
-
     def _send_via_resend(self, recipient: str, subject: str, html_body: str) -> bool:
         masked = mask_email_for_log(recipient)
         try:

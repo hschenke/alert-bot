@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from src.domain.enums import (
+    AiBrainTier,
     ChannelType,
     CheckOutcome,
     ComparisonOperator,
@@ -80,6 +81,8 @@ class AlertRule:
     notify_on_first_match: bool = True
     notify_email: str = ""
     channels: tuple[ChannelType, ...] = (ChannelType.EMAIL,)
+    ai_tier: AiBrainTier = AiBrainTier.STANDARD
+    ai_allow_paid: bool = False
     last_checked_at: str = ""
     next_check_at: str = ""
     last_triggered_at: str = ""

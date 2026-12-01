@@ -1,6 +1,7 @@
 """Reine Domain-Schicht ohne externe Infrastruktur-Abhängigkeiten."""
 
 from src.domain.enums import (
+    AiBrainTier,
     AuthRole,
     ChannelType,
     CheckOutcome,
@@ -34,6 +35,7 @@ from src.domain.models import (
 )
 
 __all__ = [
+    "AiBrainTier",
     "AlertBotError",
     "AlertEvent",
     "AlertRule",

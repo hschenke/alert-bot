@@ -138,7 +138,7 @@ class TestAppIconsAndSubtleUi:
         assert any("Active Alerts" in lbl for lbl in sidebar_labels)
         assert any("New Alert" in lbl for lbl in sidebar_labels)
         assert any("Alert History" in lbl for lbl in sidebar_labels)
-        assert any("Settings" in lbl for lbl in sidebar_labels)
+        assert not any("Settings" in lbl for lbl in sidebar_labels)
         assert not any("Ansicht aktualisieren" in lbl for lbl in sidebar_labels)
         assert not any("Storage:" in c.value for c in at.sidebar.caption)
 
@@ -197,18 +197,12 @@ class TestAppIconsAndSubtleUi:
         assert not at.exception
         assert [s.value for s in at.subheader] == ["➕ New Alert"]
 
-        # Navigation zu allen anderen Tabs ohne Fehler & Test-Email-Ausrichtung in Settings
-        for tab_name in ("Alert History", "Settings", "Active Alerts"):
+        # Navigation zu allen verbliebenen Tabs ohne Fehler
+        for tab_name in ("Alert History", "Active Alerts"):
             btns = [b for b in at.sidebar.button if tab_name in b.label]
             assert len(btns) == 1
             at = btns[0].click().run()
             assert not at.exception
-            if tab_name == "Settings":
-                assert not any("Storage:" in c.value for c in at.sidebar.caption)
-                send_btns = [b for b in at.button if "Send Test Email" in b.label]
-                assert len(send_btns) == 1
-                at = send_btns[0].click().run()
-                assert not at.exception
 
         monkeypatch.setenv("APP_PASSWORD", "test-pass-123")
         at_login = AppTest.from_file(entrypoint).run()

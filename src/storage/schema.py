@@ -20,6 +20,8 @@ DDL_STATEMENTS: tuple[str, ...] = (
         notify_on_first_match INTEGER NOT NULL DEFAULT 1,
         notify_email TEXT NOT NULL DEFAULT '',
         channels_json TEXT NOT NULL DEFAULT '["email"]',
+        ai_tier TEXT NOT NULL DEFAULT 'standard',
+        ai_allow_paid INTEGER NOT NULL DEFAULT 0,
         last_checked_at TEXT NOT NULL DEFAULT '',
         next_check_at TEXT NOT NULL DEFAULT '',
         last_triggered_at TEXT NOT NULL DEFAULT '',

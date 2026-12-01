@@ -7,6 +7,7 @@ from dataclasses import asdict
 from typing import Any
 
 from src.domain.enums import (
+    AiBrainTier,
     ChannelType,
     CheckOutcome,
     ComparisonOperator,
@@ -151,6 +152,8 @@ def map_row_to_rule(row: dict[str, Any]) -> AlertRule:
         notify_on_first_match=bool(int(row.get("notify_on_first_match", 1))),
         notify_email=str(row.get("notify_email") or ""),
         channels=deserialize_channels(str(row.get("channels_json") or '["email"]')),
+        ai_tier=_safe_enum(AiBrainTier, row.get("ai_tier"), AiBrainTier.STANDARD),
+        ai_allow_paid=bool(int(row.get("ai_allow_paid") or 0)),
         last_checked_at=str(row.get("last_checked_at") or ""),
         next_check_at=str(row.get("next_check_at") or ""),
         last_triggered_at=str(row.get("last_triggered_at") or ""),

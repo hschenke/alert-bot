@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import re
 import time
 from typing import Any, Protocol, TypeVar
 
 import ai_brain
-from ai_brain import BrainError
+from ai_brain import BrainError, BrainTier
 from google import genai
 from pydantic import BaseModel
 
@@ -27,6 +28,17 @@ SchemaT = TypeVar("SchemaT", bound=BaseModel)
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 
+def resolve_brain_tier(raw_tier: str | BrainTier | None) -> BrainTier:
+    """Konvertiert einen Tier-Wert sicher in `BrainTier` (`STANDARD` als Default)."""
+    if isinstance(raw_tier, BrainTier):
+        return raw_tier
+    cleaned = str(raw_tier or "standard").strip().lower()
+    for member in BrainTier:
+        if member.value == cleaned:
+            return member
+    return BrainTier.STANDARD
+
+
 class AlertLLMGateway(Protocol):
     """Abstrakte KI-Schnittstelle für strukturierte Analysen und Grounded Web Search."""
 
@@ -35,6 +47,9 @@ class AlertLLMGateway(Protocol):
         prompt: str,
         system_instruction: str,
         schema_cls: type[SchemaT],
+        *,
+        tier: str = "standard",
+        allow_paid: bool = False,
     ) -> SchemaT: ...
 
     def generate_grounded_structured(
@@ -42,7 +57,30 @@ class AlertLLMGateway(Protocol):
         prompt: str,
         system_instruction: str,
         schema_cls: type[SchemaT],
+        *,
+        tier: str = "standard",
+        allow_paid: bool = False,
     ) -> SchemaT: ...
+
+
+def call_llm_structured(
+    llm: AlertLLMGateway,
+    prompt: str,
+    system_instruction: str,
+    schema_cls: type[SchemaT],
+    *,
+    tier: str = "standard",
+    allow_paid: bool = False,
+) -> SchemaT:
+    """Ruft `generate_structured` mit Alert-Tier/Budget auf (kompatibel mit minimalen Test-Stubs)."""
+    fn = llm.generate_structured
+    params = inspect.signature(fn).parameters
+    kwargs: dict[str, Any] = {}
+    if "tier" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        kwargs["tier"] = tier
+    if "allow_paid" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        kwargs["allow_paid"] = allow_paid
+    return fn(prompt=prompt, system_instruction=system_instruction, schema_cls=schema_cls, **kwargs)
 
 
 def _extract_interaction_text(interaction: Any) -> str:
@@ -124,16 +162,27 @@ class GeminiAlertGateway:
                 chain.append(clean)
         return chain or list(CANDIDATE_MODELS)
 
+    def _models_for_tier(self, tier: str) -> list[str]:
+        if str(tier or "").strip().lower() == "deep" and self._settings.gemini_deep_model in self._models:
+            deep = self._settings.gemini_deep_model
+            return [deep, *[m for m in self._models if m != deep]]
+        return self._models
+
     def generate_structured(
         self,
         prompt: str,
         system_instruction: str,
         schema_cls: type[SchemaT],
+        *,
+        tier: str = "standard",
+        allow_paid: bool = False,
     ) -> SchemaT:
         """Erzeugt validierten JSON-Structured-Output gemäß `schema_cls`."""
+        _ = allow_paid
+        models = self._models_for_tier(tier)
         last_exc: Exception | None = None
         for attempt in range(LLM_MAX_ATTEMPTS):
-            model_name = self._models[attempt % len(self._models)]
+            model_name = models[attempt % len(models)]
             try:
                 interaction = self._client.interactions.create(
                     model=model_name,
@@ -169,6 +218,9 @@ class GeminiAlertGateway:
         prompt: str,
         system_instruction: str,
         schema_cls: type[SchemaT],
+        *,
+        tier: str = "standard",
+        allow_paid: bool = False,
     ) -> SchemaT:
         """
         Führt Web-Recherche durch und überführt Fakten + verifizierte Quell-URLs
@@ -188,6 +240,8 @@ class GeminiAlertGateway:
                 prompt=synthesis_prompt,
                 system_instruction=system_instruction,
                 schema_cls=schema_cls,
+                tier=tier,
+                allow_paid=allow_paid,
             )
         except Exception as exc:
             return _fallback_grounded_structured(schema_cls, grounded_text, citations, exc)
@@ -328,7 +382,7 @@ def _fallback_grounded_structured(
 
 
 class BrainAlertGateway:
-    """Zentrales AI-Gateway auf Basis von `ai_brain` (`AI_BRAIN_KEY`, dynamisches `tier="auto"`-Routing)."""
+    """Zentrales AI-Gateway auf Basis von `ai_brain` mit Alert-spezifischem Tier & Paid-Budget."""
 
     def __init__(
         self,
@@ -351,23 +405,29 @@ class BrainAlertGateway:
         prompt: str,
         system_instruction: str,
         schema_cls: type[SchemaT],
+        *,
+        tier: str = "standard",
+        allow_paid: bool = False,
     ) -> SchemaT:
-        """Erzeugt validierten JSON-Structured-Output über `ai_brain` (`tier="auto"`, App-Policy)."""
+        """Erzeugt validierten JSON-Structured-Output über `ai_brain` gemäß Alert-Tier & Budget."""
+        tier_enum = resolve_brain_tier(tier)
         try:
             with ai_brain.connect() as brain:
                 return brain.generate_structured(
                     prompt,
                     schema_cls,
-                    tier="auto",
+                    tier=tier_enum,
                     system_instruction=system_instruction,
-                    allow_paid=None,
+                    allow_paid=bool(allow_paid),
                 )[0]
         except BrainError as exc:
             logger.warning("AI-Brain Struktur-Aufruf fehlgeschlagen: %s", exc)
             fallback = self._resolve_fallback()
             if fallback is not None:
                 logger.info("Nutze Gemini-Fallback für Strukturanalyse nach AI-Brain-Fehler.")
-                return fallback.generate_structured(prompt, system_instruction, schema_cls)
+                return call_llm_structured(
+                    fallback, prompt, system_instruction, schema_cls, tier=tier, allow_paid=allow_paid
+                )
             raise LLMProviderError(f"AI-Brain Strukturanalyse fehlgeschlagen: {exc}") from exc
         except Exception as exc:
             logger.warning("AI-Brain Struktur-Aufruf fehlgeschlagen: %s", exc)
@@ -381,22 +441,33 @@ class BrainAlertGateway:
         schema_cls: type[SchemaT],
         grounded_text: str,
         citations: list[tuple[str, str]],
+        *,
+        tier: str = "standard",
+        allow_paid: bool = False,
     ) -> SchemaT:
         synthesis_prompt = _build_synthesis_prompt(prompt, grounded_text, citations)
+        tier_enum = resolve_brain_tier(tier)
         try:
             return brain.generate_structured(
                 synthesis_prompt,
                 schema_cls,
-                tier="auto",
+                tier=tier_enum,
                 system_instruction=system_instruction,
-                allow_paid=None,
+                allow_paid=bool(allow_paid),
             )[0]
         except BrainError as exc:
             fallback = self._resolve_fallback()
             if fallback is not None:
                 logger.info("Nutze Gemini-Fallback für AI-Brain-Synthese nach Fehler: %s", exc)
                 try:
-                    return fallback.generate_structured(synthesis_prompt, system_instruction, schema_cls)
+                    return call_llm_structured(
+                        fallback,
+                        synthesis_prompt,
+                        system_instruction,
+                        schema_cls,
+                        tier=tier,
+                        allow_paid=allow_paid,
+                    )
                 except Exception as fb_exc:
                     return _fallback_grounded_structured(schema_cls, grounded_text, citations, fb_exc)
             return _fallback_grounded_structured(schema_cls, grounded_text, citations, exc)
@@ -408,20 +479,31 @@ class BrainAlertGateway:
         prompt: str,
         system_instruction: str,
         schema_cls: type[SchemaT],
+        *,
+        tier: str = "standard",
+        allow_paid: bool = False,
     ) -> SchemaT:
-        """Führt Websuche + Synthese über `ai_brain` (`tier="auto"`, App-Policy) aus."""
+        """Führt Websuche + Synthese über `ai_brain` mit identischem Alert-Tier & Budget aus."""
         query = _extract_search_query(prompt)
         grounded_text = "Keine aktuellen Web-Treffer ermittelbar."
         citations: list[tuple[str, str]] = []
+        tier_enum = resolve_brain_tier(tier)
         try:
             with ai_brain.connect() as brain:
                 try:
-                    search_res = brain.search(query, tier="auto", allow_paid=None)
+                    search_res = brain.search(query, tier=tier_enum, allow_paid=bool(allow_paid))
                     grounded_text, citations = _format_brain_citations(search_res.citations)
                 except Exception as exc:
                     logger.warning("AI-Brain Websuche fehlgeschlagen: %s", exc)
                 return self._synthesize_grounded(
-                    brain, prompt, system_instruction, schema_cls, grounded_text, citations
+                    brain,
+                    prompt,
+                    system_instruction,
+                    schema_cls,
+                    grounded_text,
+                    citations,
+                    tier=tier,
+                    allow_paid=allow_paid,
                 )
         except LLMProviderError:
             raise

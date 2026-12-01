@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import threading
 import time
 import urllib.parse
-from typing import Protocol
+from typing import Any, Protocol
 
 import ai_brain
 from ai_brain import BrainError, BrainTier
@@ -20,6 +21,7 @@ from src.detectors.free_search_parsers import (
     parse_yahoo_html,
 )
 from src.detectors.http_client import SafeHttpFetcher
+from src.detectors.llm_gateway import resolve_brain_tier
 from src.detectors.metric_grounding import is_low_signal_metric_source
 from src.domain.models import DiscoveredItem
 from src.security.sanitization import compute_item_fingerprint, sanitize_display_url
@@ -44,7 +46,36 @@ _BROWSER_HEADERS: dict[str, str] = {
 class WebSearchProvider(Protocol):
     """Abstrakter Such-Provider für Web-Ergebnisse."""
 
-    def search(self, query: str, max_results: int = 10) -> list[DiscoveredItem]: ...
+    def search(
+        self,
+        query: str,
+        max_results: int = 10,
+        *,
+        tier: str = "standard",
+        allow_paid: bool = False,
+    ) -> list[DiscoveredItem]: ...
+
+
+def call_search_provider(
+    provider: WebSearchProvider,
+    query: str,
+    max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK,
+    *,
+    tier: str = "standard",
+    allow_paid: bool = False,
+) -> list[DiscoveredItem]:
+    """Ruft `provider.search` mit Alert-Tier/Budget auf (kompatibel mit minimalen Test-Stubs)."""
+    fn = provider.search
+    params = inspect.signature(fn).parameters
+    kwargs: dict[str, Any] = {}
+    has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    if "tier" in params or has_var_kw:
+        kwargs["tier"] = tier
+    if "allow_paid" in params or has_var_kw:
+        kwargs["allow_paid"] = allow_paid
+    if "max_results" in params or has_var_kw:
+        return fn(query, max_results=max_results, **kwargs)
+    return fn(query, **kwargs)
 
 
 def _has_direct_web_hit(items: list[DiscoveredItem]) -> bool:
@@ -85,8 +116,16 @@ class FreeWebSearchProvider:
     def get_last_search_diagnostics(self) -> SearchDiagnostics | None:
         return getattr(self._local, "last_diag", None)
 
-    def search(self, query: str, max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK) -> list[DiscoveredItem]:
+    def search(
+        self,
+        query: str,
+        max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK,
+        *,
+        tier: str = "standard",
+        allow_paid: bool = False,
+    ) -> list[DiscoveredItem]:
         """Sucht prioritär über DuckDuckGo/Yahoo und ergänzt bei Bedarf frische Google News."""
+        _ = (tier, allow_paid)
         clean_query = query.strip()
         if not clean_query:
             self._local.last_diag = None
@@ -225,7 +264,7 @@ def _format_brain_tool_errors(search_res: object) -> list[str]:
 
 
 class BrainWebSearchProvider:
-    """Web-Such-Provider über `ai_brain` (`tier="auto"`, App-Policy inkl. Maps) mit Free-Fallback."""
+    """Web-Such-Provider über `ai_brain` mit Alert-spezifischem Tier/Budget & Free-Fallback."""
 
     def __init__(
         self,
@@ -239,49 +278,71 @@ class BrainWebSearchProvider:
         return getattr(self._local, "last_diag", None)
 
     def search(
-        self, query: str, max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK
+        self,
+        query: str,
+        max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK,
+        *,
+        tier: str = "standard",
+        allow_paid: bool = False,
     ) -> list[DiscoveredItem]:
-        """Führt `ai_brain`-Suche gemäß App-Policy aus und ergänzt bei Fehler/Low-Signal via Free-Fallback."""
+        """Führt `ai_brain`-Suche mit dem konfigurierten Alert-Tier/Budget aus + Free-Fallback."""
         clean_query = query.strip()
         if not clean_query:
             self._local.last_diag = None
             return []
         limit = max(1, min(max_results, MAX_DISCOVERED_ITEMS_PER_CHECK))
+        tier_enum = resolve_brain_tier(tier)
         try:
             with ai_brain.connect() as brain:
-                search_res = brain.search(clean_query, tier="auto", max_results=limit, allow_paid=None)
+                search_res = brain.search(
+                    clean_query,
+                    tier=tier_enum,
+                    max_results=limit,
+                    allow_paid=bool(allow_paid),
+                )
         except BrainError as exc:
             logger.warning("AI-Brain Websuche fehlgeschlagen (%s) – nutze FreeWebSearchProvider.", exc)
             return self._fallback_with_diag(clean_query, limit, f"ai_brain: {exc}")
         return self._process_brain_result(clean_query, search_res, limit)
 
     def search_escalated(
-        self, query: str, max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK
+        self,
+        query: str,
+        max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK,
+        *,
+        tier: str = "standard",
+        allow_paid: bool = False,
     ) -> list[DiscoveredItem]:
-        """Eskaliert bei leerer/schwacher Erstsuche gezielt auf das nächsthöhere Tier (Policy-Budget bleibt gewahrt)."""
+        """Eskaliert bei leerer/schwacher Erstsuche gezielt auf das nächsthöhere Tier (Budget bleibt strikt gewahrt)."""
         clean_query = query.strip()
         if not clean_query:
             return []
         limit = max(1, min(max_results, MAX_DISCOVERED_ITEMS_PER_CHECK))
-        next_tier = BrainTier.STANDARD
+        base_tier = resolve_brain_tier(tier)
+        next_tier = BrainTier.STANDARD if base_tier == BrainTier.FAST else BrainTier.DEEP
         try:
             with ai_brain.connect() as brain:
-                policy = brain.get_app_policy()
-                next_tier = BrainTier.STANDARD if policy.search_tier == BrainTier.FAST else BrainTier.DEEP
                 search_res = brain.search(
-                    clean_query, tier=next_tier, max_results=limit, allow_paid=bool(policy.allow_paid)
+                    clean_query,
+                    tier=next_tier,
+                    max_results=limit,
+                    allow_paid=bool(allow_paid),
                 )
         except BrainError as exc:
             logger.warning("AI-Brain Eskalation (%s) fehlgeschlagen (%s) – nutze Free-Fallback.", next_tier.value, exc)
             return self._fallback_with_diag(clean_query, limit, f"ai_brain ({next_tier.value}): {exc}")
         return self._process_brain_result(clean_query, search_res, limit)
 
-    def fetch_page_fallback(self, url: str) -> tuple[str, str, str] | None:
-        """Lädt blockierte/JS-lastige Seiten über `ai_brain.fetch_page` (inkl. Jina Reader, 0 €-Policy)."""
+    def fetch_page_fallback(
+        self,
+        url: str,
+        *,
+        allow_paid: bool = False,
+    ) -> tuple[str, str, str] | None:
+        """Lädt blockierte/JS-lastige Seiten über `ai_brain.fetch_page` gemäß Alert-Budget."""
         try:
             with ai_brain.connect() as brain:
-                policy = brain.get_app_policy()
-                page = brain.fetch_page(url, allow_paid=bool(policy.allow_paid))
+                page = brain.fetch_page(url, allow_paid=bool(allow_paid))
                 if page.text_content.strip():
                     return page.url, page.text_content, page.extractor_used or "ai_brain_fetch"
         except Exception as exc:

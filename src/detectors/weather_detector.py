@@ -16,8 +16,12 @@ from src.detectors.comparators import (
 )
 from src.detectors.diagnostics import CheckTraceBuilder, format_source_label
 from src.detectors.http_client import SafeHttpFetcher
-from src.detectors.llm_gateway import AlertLLMGateway
-from src.detectors.search_provider import FreeWebSearchProvider, WebSearchProvider
+from src.detectors.llm_gateway import AlertLLMGateway, call_llm_structured
+from src.detectors.search_provider import (
+    FreeWebSearchProvider,
+    WebSearchProvider,
+    call_search_provider,
+)
 from src.domain.enums import WeatherMetric
 from src.domain.exceptions import DetectorExecutionError
 from src.domain.models import AlertRule, DetectorFinding, DiscoveredItem
@@ -134,6 +138,8 @@ class WeatherThresholdDetector:
             label=label,
             unit=unit,
             trace=trace,
+            ai_tier=rule.ai_tier.value,
+            ai_allow_paid=rule.ai_allow_paid,
         )
 
         met = evaluate_numeric_operator(measured, op, target)
@@ -161,6 +167,9 @@ class WeatherThresholdDetector:
         label: str,
         unit: str,
         trace: CheckTraceBuilder,
+        *,
+        ai_tier: str = "standard",
+        ai_allow_paid: bool = False,
     ) -> tuple[float, str, str]:
         coords = self._try_geocode(location, trace)
         resolved_place = coords[2] if coords else location
@@ -182,7 +191,15 @@ class WeatherThresholdDetector:
             trace.provider = "wttr.in"
             return wttr_val, resolved_place, "https://wttr.in/"
 
-        return self._fetch_via_web_search_fallback(resolved_place, metric, label, unit, trace)
+        return self._fetch_via_web_search_fallback(
+            resolved_place,
+            metric,
+            label,
+            unit,
+            trace,
+            ai_tier=ai_tier,
+            ai_allow_paid=ai_allow_paid,
+        )
 
     def _fetch_json_resilient(self, url: str, attempts: int = WEATHER_API_RETRIES) -> dict[str, Any]:
         last_exc: Exception | None = None
@@ -296,10 +313,18 @@ class WeatherThresholdDetector:
         label: str,
         unit: str,
         trace: CheckTraceBuilder,
+        *,
+        ai_tier: str = "standard",
+        ai_allow_paid: bool = False,
     ) -> tuple[float, str, str]:
         trace.stage = "weather_web_fallback"
         query = f"Wetter {location} {label} aktuell heute"
-        raw_hits = self._search_provider.search(query)
+        raw_hits = call_search_provider(
+            self._search_provider,
+            query,
+            tier=ai_tier,
+            allow_paid=ai_allow_paid,
+        )
         getter = getattr(self._search_provider, "get_last_search_diagnostics", None)
         trace.merge_search(getter() if callable(getter) else None)
         trace.raw_hits = len(raw_hits)
@@ -328,10 +353,13 @@ class WeatherThresholdDetector:
                 "Wenn kein aktueller Messwert genannt wird, setze `value_found` auf false."
             )
             try:
-                res = self._llm.generate_structured(
+                res = call_llm_structured(
+                    self._llm,
                     prompt=prompt,
                     system_instruction=self._metric_prompt or "Extrahiere den aktuellen Wetter-Messwert präzise.",
                     schema_cls=AiMetricExtraction,
+                    tier=ai_tier,
+                    allow_paid=ai_allow_paid,
                 )
                 if res.value_found and res.numeric_value is not None:
                     val = float(res.numeric_value)

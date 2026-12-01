@@ -10,8 +10,12 @@ from src.config.constants import MAX_DISCOVERED_ITEMS_PER_CHECK
 from src.detectors.comparators import evaluate_numeric_operator, parse_localized_float
 from src.detectors.diagnostics import CheckTraceBuilder, format_source_label
 from src.detectors.http_client import SafeHttpFetcher, extract_clean_html_text
-from src.detectors.llm_gateway import AlertLLMGateway
-from src.detectors.search_provider import FreeWebSearchProvider, WebSearchProvider
+from src.detectors.llm_gateway import AlertLLMGateway, call_llm_structured
+from src.detectors.search_provider import (
+    FreeWebSearchProvider,
+    WebSearchProvider,
+    call_search_provider,
+)
 from src.domain.models import AlertRule, DetectorFinding, DiscoveredItem
 from src.domain.schemas import AiSearchEvaluation
 from src.security.sanitization import compute_item_fingerprint, sanitize_display_url
@@ -71,7 +75,16 @@ class WebSearchDetector:
         page_context, rss_candidates = self._fetch_target_url_candidates(rule)
         query = rule.search_query.strip() or rule.title.strip()
         trace = CheckTraceBuilder(stage="web_search", query=query)
-        search_hits = self._search_provider.search(query) if query else []
+        search_hits = (
+            call_search_provider(
+                self._search_provider,
+                query,
+                tier=rule.ai_tier.value,
+                allow_paid=rule.ai_allow_paid,
+            )
+            if query
+            else []
+        )
         getter = getattr(self._search_provider, "get_last_search_diagnostics", None)
         trace.merge_search(getter() if callable(getter) else None)
         candidates = self._merge_candidates(rss_candidates, search_hits)
@@ -137,10 +150,13 @@ class WebSearchDetector:
         if page_context:
             prompt_parts.append(f"Auszug der Zielseite:\n{page_context}")
 
-        evaluation = self._llm.generate_structured(
+        evaluation = call_llm_structured(
+            self._llm,
             prompt="\n\n".join(prompt_parts),
             system_instruction=self._system_prompt or "Prüfe aktuelle Web-Treffer präzise und wahrheitsgemäß.",
             schema_cls=AiSearchEvaluation,
+            tier=rule.ai_tier.value,
+            allow_paid=rule.ai_allow_paid,
         )
         return self._build_finding_from_evaluation(rule, evaluation, candidates)
 

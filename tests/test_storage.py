@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from src.domain.enums import CheckOutcome, DetectorType, RuleStatus, TriggerMode
+from src.domain.enums import AiBrainTier, CheckOutcome, DetectorType, RuleStatus, TriggerMode
 from src.domain.models import AlertEvent, AlertRule, CheckLogEntry, DiscoveredItem, ThresholdSpec
 from src.storage.repository import SqlAlertRepository
 from src.storage.sqlite_executor import SqliteExecutor
@@ -190,6 +190,8 @@ class TestSqlAlertRepository:
                     extreme_step=0.5,
                 ),
                 trigger_mode=TriggerMode.ON_NEW_EXTREME,
+                ai_tier=AiBrainTier.DEEP,
+                ai_allow_paid=True,
                 last_triggered_value=-1.5,
                 created_at="2026-11-26T09:00:00+00:00",
                 updated_at="2026-11-26T09:00:00+00:00",
@@ -200,6 +202,8 @@ class TestSqlAlertRepository:
             assert loaded.trigger_mode == TriggerMode.ON_NEW_EXTREME
             assert loaded.threshold.extreme_step == 0.5
             assert loaded.last_triggered_value == -1.5
+            assert loaded.ai_tier == AiBrainTier.DEEP
+            assert loaded.ai_allow_paid is True
         finally:
             repo.close()
 

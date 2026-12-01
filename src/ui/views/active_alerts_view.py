@@ -22,6 +22,7 @@ from src.ui.formatters import (
     TRIGGER_LABELS,
     build_kpi_grid_html,
     build_rule_info_html,
+    format_ai_brain_badge,
     format_interval_label,
     format_iso_timestamp,
 )
@@ -120,6 +121,7 @@ def _render_rule_header(rule: AlertRule) -> None:
         st.caption(
             f"{DETECTOR_LABELS[rule.detector_type]}  •  "
             f"Interval: **{format_interval_label(rule.check_interval_minutes)}**  •  "
+            f"**{format_ai_brain_badge(rule.ai_tier, rule.ai_allow_paid)}**  •  "
             f"{TRIGGER_LABELS[rule.trigger_mode]}"
         )
     with top_right:

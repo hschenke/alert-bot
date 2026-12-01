@@ -9,7 +9,6 @@ from typing import Any, TypeVar
 import ai_brain
 import pytest
 from ai_brain import (
-    AppBrainPolicy,
     BrainCitation,
     BrainFetchedPage,
     BrainSearchResult,
@@ -32,7 +31,7 @@ from src.detectors.metric_grounding import (
 )
 from src.detectors.price_threshold_detector import PriceThresholdDetector
 from src.detectors.search_provider import BrainWebSearchProvider, FreeWebSearchProvider
-from src.domain.enums import CheckOutcome, DetectorType, RuleStatus, TriggerMode
+from src.domain.enums import AiBrainTier, CheckOutcome, DetectorType, RuleStatus, TriggerMode
 from src.domain.models import (
     AlertEvent,
     AlertRule,
@@ -83,17 +82,10 @@ class _FakeBrainMultiPass:
         fast_result: BrainSearchResult,
         standard_result: BrainSearchResult | None = None,
         fetched_page: BrainFetchedPage | None = None,
-        policy: AppBrainPolicy | None = None,
     ) -> None:
         self.fast_result = fast_result
         self.standard_result = standard_result
         self.fetched_page = fetched_page
-        self.policy = policy or AppBrainPolicy(
-            llm_tier=BrainTier.FAST,
-            search_tier=BrainTier.FAST,
-            maps_mode="auto",
-            allow_paid=False,
-        )
         self.search_calls: list[dict[str, Any]] = []
         self.fetch_calls: list[tuple[str, bool]] = []
 
@@ -103,14 +95,11 @@ class _FakeBrainMultiPass:
     def __exit__(self, *args: object) -> None:
         return None
 
-    def get_app_policy(self, app_name: str = "") -> AppBrainPolicy:
-        return self.policy
-
     def search(
         self,
         query: str,
         *,
-        tier: BrainTier | str = "auto",
+        tier: BrainTier | str = BrainTier.STANDARD,
         max_results: int = 8,
         allow_paid: bool | None = None,
     ) -> BrainSearchResult:
@@ -125,7 +114,7 @@ class _FakeBrainMultiPass:
         return self.fetched_page
 
 
-def _bkk_rule(target_url: str = "") -> AlertRule:
+def _bkk_rule(target_url: str = "", ai_tier: AiBrainTier = AiBrainTier.FAST) -> AlertRule:
     return AlertRule(
         id="bkk_prod",
         title="BKK Firmus Zusatzbeitragssatz überwachen",
@@ -136,6 +125,8 @@ def _bkk_rule(target_url: str = "") -> AlertRule:
         target_url=target_url,
         threshold=ThresholdSpec(target_value=None, unit="%"),
         trigger_mode=TriggerMode.ON_STATE_CHANGE,
+        ai_tier=ai_tier,
+        ai_allow_paid=False,
         last_value_text="2,18 %",
         created_at="2026-11-20T10:00:00+00:00",
         updated_at="2026-11-22T10:00:00+00:00",

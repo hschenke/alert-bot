@@ -22,10 +22,13 @@ prompts:
       Niederschlag (mm) an einem bestimmten Ort überwacht werden soll.
     - `web_search`: Wenn nach NEUEN Einträgen, Inseraten (z. B. Mietwohnungen, Immobilien,
       Jobs, Kleinanzeigen), Nachrichten, Terminen oder Ereignissen im Web gesucht werden soll.
-    - `price_threshold`: Wenn ein Produktpreis, Aktien-/ETF-/Krypto-Kurs oder eine sonstige
+    - `price_threshold`: Wenn ein Produktpreis, Flugpreis, Aktien-/ETF-/Krypto-Kurs oder eine sonstige
       numerische Kennzahl aus dem Web gegen einen Schwellenwert oder auf reine Wertänderung
       geprüft werden soll. Wenn der Nutzer nur über eine Änderung informiert werden möchte
       (z. B. "wenn sich der Beitragssatz ändert") ohne konkreten Zielwert, setze `target_value` zwingend auf `null`.
+      WICHTIG für Flüge, Hotels, Tickets und datumsgebundene Preise: Übernimm Airline/Anbieter,
+      Route (Abflug- und Zielflughafen inkl. IATA-Codes falls genannt), exaktes Reisedatum bzw.
+      Hin- & Rückflugdatum sowie ggf. Uhrzeit/Flugnummer IMMER vollständig in `search_query` und `condition_description`!
     - `page_change`: Wenn eine konkrete Webseite (URL) auf inhaltliche Änderungen, freie
       Termine oder Produktverfügbarkeit überwacht werden soll.
     - `http_api`: Wenn Erreichbarkeit (Uptime/HTTP-Status) oder ein JSON-API-Feld überwacht wird.
@@ -43,11 +46,18 @@ prompts:
 
   metric_extract_system_prompt: >-
     Extrahiere aus dem bereitgestellten Webseiten-Text oder aktuellen Suchergebnissen exakt
-    den aktuell gültigen Zahlenwert (z. B. Preis, Kurs, Beitragssatz, Messwert).
-    WICHTIG: Achte streng auf Aktualität und Jahresangaben! Wähle stets den gegenwärtig gültigen
-    Wert des neuesten Jahres (2026/2027) und ignoriere veraltete historische Werte früherer
-    Jahre (z. B. 2020, 2021) vollständig. Wenn kein verlässlicher aktueller Zahlenwert
-    ermittelbar ist, setze `value_found` auf false.
+    den aktuell gültigen Zahlenwert (z. B. Preis, Flugpreis, Kurs, Beitragssatz, Messwert).
+    STRIKTE REGELN:
+    1. Aktualität: Wähle stets den gegenwärtig gültigen Wert des neuesten Jahres (2026/2027)
+       und ignoriere veraltete historische Werte früherer Jahre (z. B. 2020, 2021) vollständig.
+    2. Exakte Bedingungen (Datum, Route, Produktvariante): Wenn im Auftrag ein bestimmtes Datum
+       (z. B. ein konkreter Flugtag wie 15.05.2027), eine bestimmte Route (Abflug -> Ziel) oder
+       eine konkrete Variante gefordert ist, darf der extrahierte Preis AUSSCHLIESSLICH eindeutig
+       für genau dieses Datum bzw. diese Variante gelten!
+    3. Keine generischen Werbe-/„ab“-Preise: Ignoriere allgemeine Lockpreise („Flüge ab 14,99 €“,
+       „from €19.99“, Monats-Tiefstpreise für andere Tage, Gepäck-/Zusatzgebühren) strikt.
+    4. Wenn kein verlässlicher, exakt passender Zahlenwert im Text belegt ist, setze `value_found`
+       zwingend auf false.
 
   page_change_system_prompt: >-
     Bewerte objektiv anhand des bisherigen und aktuellen Seitentextes, ob die vom Nutzer

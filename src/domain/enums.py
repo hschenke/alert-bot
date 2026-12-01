@@ -87,3 +87,12 @@ class AuthRole(StrEnum):
     ADMIN = "admin"
     READONLY = "readonly"
     GUEST = "guest"
+
+
+class AiBrainTier(StrEnum):
+    """AI-Brain Stufe für KI-Analyse und Websuche pro Alert (`standard` ist Default)."""
+
+    FAST = "fast"
+    STANDARD = "standard"
+    DEEP = "deep"
+

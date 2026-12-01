@@ -9,6 +9,7 @@ from src.config.settings import AppSettings
 from src.detectors.llm_gateway import create_alert_llm_gateway
 from src.detectors.rule_compiler import AlertRuleCompiler
 from src.domain.enums import (
+    AiBrainTier,
     CheckOutcome,
     ComparisonOperator,
     DetectorType,
@@ -19,6 +20,9 @@ from src.domain.exceptions import AlertBotError
 from src.domain.schemas import CompiledAlertDraft
 from src.storage.repository import SqlAlertRepository
 from src.ui.formatters import (
+    AI_ALLOW_PAID_HELP,
+    AI_BRAIN_TIER_HELP,
+    AI_TIER_LABELS,
     DETECTOR_LABELS,
     EXTREME_STEP_HELP,
     OPERATOR_LABELS,
@@ -75,7 +79,7 @@ def render_new_alert_view(
         height=95,
         placeholder=(
             "z. B. »Beobachte die Temperatur in München und melde dich sobald sie unter 0 °C fällt« "
-            "oder »Schaue nach neuen Mietwohnungen in Münster bis 950 € warm, sobald eine online ist E-Mail senden«"
+            "oder »Ryanair Flug BER nach PMI am 15.05.2027 unter 50 €«"
         ),
     )
 
@@ -87,6 +91,8 @@ def render_new_alert_view(
         if st.button("🔄 Reset", use_container_width=True):
             st.session_state.pop("compiled_draft", None)
             st.session_state.pop("new_alert_use_price_threshold", None)
+            st.session_state.pop("new_alert_ai_tier", None)
+            st.session_state.pop("new_alert_ai_paid", None)
             st.rerun()
 
     st.divider()
@@ -107,7 +113,16 @@ def _compile_into_session(settings: AppSettings, raw_prompt: str) -> None:
     try:
         with st.spinner("Compiling alert rule..."):
             compiler = _build_compiler(settings)
-            draft = compiler.compile_from_prompt(raw_prompt, settings.email_to)
+            selected_tier = st.session_state.get("new_alert_ai_tier", AiBrainTier.STANDARD)
+            if not isinstance(selected_tier, AiBrainTier):
+                selected_tier = AiBrainTier.STANDARD
+            allow_paid = bool(st.session_state.get("new_alert_ai_paid", False))
+            draft = compiler.compile_from_prompt(
+                raw_prompt,
+                settings.email_to,
+                ai_tier=selected_tier,
+                ai_allow_paid=allow_paid,
+            )
             st.session_state["compiled_draft"] = draft
             st.session_state["new_alert_use_price_threshold"] = draft.target_value is not None
             compiled_trig = next(
@@ -242,6 +257,25 @@ def _render_rule_editor_form(
                 placeholder="name@example.com",
             )
 
+        ai1, ai2 = st.columns([2, 1.5], vertical_alignment="bottom")
+        with ai1:
+            tier_options = list(AiBrainTier)
+            ai_tier = st.selectbox(
+                "🧠 AI-Brain",
+                options=tier_options,
+                index=tier_options.index(AiBrainTier.STANDARD),
+                format_func=lambda t: AI_TIER_LABELS[t],
+                help=AI_BRAIN_TIER_HELP,
+                key="new_alert_ai_tier",
+            )
+        with ai2:
+            ai_allow_paid = st.checkbox(
+                "💳 Paid erlauben",
+                value=False,
+                help=AI_ALLOW_PAID_HELP,
+                key="new_alert_ai_paid",
+            )
+
         notify_first = not (selected_det == DetectorType.PRICE_THRESHOLD and target_val is None)
         if trigger_mode == TriggerMode.EVERY_NEW_ITEM:
             notify_first = st.checkbox(
@@ -282,6 +316,8 @@ def _render_rule_editor_form(
             notify_email=notify_email,
             notify_first=notify_first,
             cooldown_minutes=cooldown_minutes,
+            ai_tier=ai_tier,
+            ai_allow_paid=ai_allow_paid,
             run_immediately=run_immediately,
         )
 
@@ -333,7 +369,11 @@ def _render_detector_specific_inputs(
     elif detector == DetectorType.PRICE_THRESHOLD:
         p1, p2 = st.columns([3, 1])
         with p1:
-            search_query = st.text_input("Asset / Product / Metric", value=draft.search_query, placeholder="z. B. Goldpreis Euro Feinunze")
+            search_query = st.text_input(
+                "Asset / Product / Flight",
+                value=draft.search_query,
+                placeholder="z. B. Goldpreis Euro Feinunze oder Ryanair BER PMI 15.05.2027",
+            )
         with p2:
             unit = st.text_input("Unit", value=draft.unit or "€")
 
@@ -357,7 +397,7 @@ def _render_detector_specific_inputs(
 
         u1, u2 = st.columns([2, 1])
         with u1:
-            target_url = st.text_input("Product URL (optional)", value=draft.target_url, placeholder="https://...")
+            target_url = st.text_input("Product / Booking URL (optional)", value=draft.target_url, placeholder="https://...")
         with u2:
             css_sel = st.text_input("CSS Selector (optional)", value=draft.css_selector, placeholder=".price")
 
@@ -381,6 +421,8 @@ def _handle_save_submission(
     notify_email: str,
     notify_first: bool,
     cooldown_minutes: int | None,
+    ai_tier: AiBrainTier,
+    ai_allow_paid: bool,
     run_immediately: bool,
 ) -> None:
     try:
@@ -393,6 +435,8 @@ def _handle_save_submission(
             notify_email=notify_email,
             notify_on_first_match=notify_first,
             cooldown_minutes=effective_cooldown,
+            ai_tier=ai_tier,
+            ai_allow_paid=ai_allow_paid,
         )
         repository.upsert_rule(rule)
         st.session_state.pop("compiled_draft", None)

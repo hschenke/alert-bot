@@ -104,9 +104,13 @@ def _build_unit_suffix_pattern(clean_unit: str) -> str:
     if lower in {"%", "prozent", "pct"}:
         return r"(?:%|prozent(?:punkte?)?\b|pct\b)"
     if lower in {"€", "eur", "euro"}:
-        return r"(?:€|euro?\b)"
+        return r"(?:€|eur\b|euro?\b)"
     if lower in {"$", "usd", "dollar"}:
         return r"(?:\$|usd\b|dollar\b)"
+    if lower in {"£", "gbp", "pfund"}:
+        return r"(?:£|gbp\b|pfund\b)"
+    if lower in {"chf", "fr.", "sfr"}:
+        return r"(?:chf\b|sfr\.?|fr\.)"
     if lower in {"°c", "°", "grad"}:
         return r"(?:°\s*c\b|°|grad\b)"
     if lower in {"km/h", "kmh"}:
@@ -120,9 +124,13 @@ def _build_unit_suffix_pattern(clean_unit: str) -> str:
 def _build_currency_prefix_pattern(clean_unit: str) -> str | None:
     lower = clean_unit.lower()
     if lower in {"€", "eur", "euro"}:
-        return r"(?:€|euro?\b)"
+        return r"(?:€|eur\b|euro?\b)"
     if lower in {"$", "usd", "dollar"}:
         return r"(?:\$|usd\b|dollar\b)"
+    if lower in {"£", "gbp", "pfund"}:
+        return r"(?:£|gbp\b)"
+    if lower in {"chf", "sfr"}:
+        return r"(?:chf\b|sfr\.?)"
     return None
 
 
@@ -145,8 +153,8 @@ def _has_past_context(clean_text: str, pos: int) -> bool:
     return any(past in window for past in _PAST_MARKERS)
 
 
-def extract_all_unit_values(raw_text: str, unit: str) -> list[float]:
-    """Extrahiert alle Zahlenwerte aus `raw_text`, die explizit mit `unit` verknüpft sind."""
+def find_unit_value_matches(raw_text: str, unit: str) -> list[tuple[float, int, int]]:
+    """Liefert `(wert, start, end)` für alle explizit mit `unit` verknüpften Zahlenwerte."""
     clean_text = raw_text or ""
     clean_unit = unit.strip()
     if not clean_text or not clean_unit:
@@ -157,13 +165,13 @@ def extract_all_unit_values(raw_text: str, unit: str) -> list[float]:
         rf"(?<![A-Za-z0-9_])({_NUM_CORE})\s*{unit_suffix}",
         re.IGNORECASE,
     )
-    values: list[float] = []
+    matches: list[tuple[float, int, int]] = []
     for match in unit_pat.finditer(clean_text):
         if _has_past_context(clean_text, match.start()):
             continue
         val = _convert_token_to_float(match.group(1))
         if val is not None and not _is_year_for_unit(val, clean_unit):
-            values.append(val)
+            matches.append((val, match.start(), match.end()))
 
     prefix_pat_str = _build_currency_prefix_pattern(clean_unit)
     if prefix_pat_str:
@@ -176,8 +184,14 @@ def extract_all_unit_values(raw_text: str, unit: str) -> list[float]:
                 continue
             val = _convert_token_to_float(match.group(1))
             if val is not None:
-                values.append(val)
-    return values
+                matches.append((val, match.start(), match.end()))
+    matches.sort(key=lambda item: item[1])
+    return matches
+
+
+def extract_all_unit_values(raw_text: str, unit: str) -> list[float]:
+    """Extrahiert alle Zahlenwerte aus `raw_text`, die explizit mit `unit` verknüpft sind."""
+    return [val for val, _start, _end in find_unit_value_matches(raw_text, unit)]
 
 
 def parse_localized_float(raw_text: str, unit: str = "", strict_unit: bool = False) -> float | None:
