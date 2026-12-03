@@ -427,4 +427,5 @@ class TestGeneralDatedPriceAndStructuredProductHardening:
         assert draft.target_value == 55.0
         assert draft.operator == "<="
         assert draft.unit == "€"
+        assert draft.trigger_mode == TriggerMode.ON_NEW_EXTREME.value
         assert "15.05.2027" in draft.search_query

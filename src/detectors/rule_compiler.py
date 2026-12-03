@@ -123,9 +123,11 @@ class AlertRuleCompiler:
                 if (
                     draft.detector_type == DetectorType.PRICE_THRESHOLD.value
                     and draft.target_value is not None
-                    and is_pure_value_change_intent(clean_prompt, draft.condition_description)
                 ):
-                    return draft.model_copy(update={"target_value": None})
+                    if is_pure_value_change_intent(clean_prompt, draft.condition_description):
+                        return draft.model_copy(update={"target_value": None})
+                    if draft.trigger_mode == TriggerMode.ON_STATE_CHANGE.value:
+                        return draft.model_copy(update={"trigger_mode": TriggerMode.ON_NEW_EXTREME.value})
                 return draft
             except Exception as exc:
                 logger.warning("KI-Regel-Compiler fehlgeschlagen (%s), nutze Heuristik-Fallback: %s", type(exc).__name__, exc)
@@ -246,7 +248,11 @@ class AlertRuleCompiler:
                 operator=op,
                 target_value=target_val,
                 unit=detected_unit or ("€" if "flug" in lower or "ryanair" in lower else ""),
-                trigger_mode=TriggerMode.ON_STATE_CHANGE.value,
+                trigger_mode=(
+                    TriggerMode.ON_NEW_EXTREME.value
+                    if target_val is not None
+                    else TriggerMode.ON_STATE_CHANGE.value
+                ),
                 suggested_interval_minutes=30,
             )
 
