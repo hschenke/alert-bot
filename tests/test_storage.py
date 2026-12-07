@@ -191,7 +191,6 @@ class TestSqlAlertRepository:
                 ),
                 trigger_mode=TriggerMode.ON_NEW_EXTREME,
                 ai_tier=AiBrainTier.DEEP,
-                ai_allow_paid=True,
                 last_triggered_value=-1.5,
                 created_at="2026-11-26T09:00:00+00:00",
                 updated_at="2026-11-26T09:00:00+00:00",
@@ -203,7 +202,6 @@ class TestSqlAlertRepository:
             assert loaded.threshold.extreme_step == 0.5
             assert loaded.last_triggered_value == -1.5
             assert loaded.ai_tier == AiBrainTier.DEEP
-            assert loaded.ai_allow_paid is True
         finally:
             repo.close()
 

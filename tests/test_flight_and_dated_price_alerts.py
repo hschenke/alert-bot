@@ -61,9 +61,8 @@ class _StubSearchProvider:
         max_results: int = 10,
         *,
         tier: str = "standard",
-        allow_paid: bool = False,
     ) -> list[DiscoveredItem]:
-        _ = (max_results, tier, allow_paid)
+        _ = (max_results, tier)
         self.queries.append(query)
         return list(self._hits)
 

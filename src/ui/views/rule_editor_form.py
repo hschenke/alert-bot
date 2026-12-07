@@ -29,7 +29,6 @@ from src.security.sanitization import (
 from src.security.ssrf_guard import validate_safe_external_url
 from src.storage.repository import SqlAlertRepository
 from src.ui.formatters import (
-    AI_ALLOW_PAID_HELP,
     AI_BRAIN_TIER_HELP,
     AI_TIER_LABELS,
     EXTREME_STEP_HELP,
@@ -106,24 +105,15 @@ def render_rule_editor_panel(
             )
         threshold = replace(threshold, extreme_step=max(0.0, extreme_step))
 
-        ai1, ai2 = st.columns([2, 1.5], vertical_alignment="bottom")
-        with ai1:
-            tier_options = list(AiBrainTier)
-            ai_tier = st.selectbox(
-                "🧠 AI-Brain",
-                options=tier_options,
-                index=tier_options.index(rule.ai_tier),
-                format_func=lambda t: AI_TIER_LABELS[t],
-                help=AI_BRAIN_TIER_HELP,
-                key=f"{kp}_ai_tier",
-            )
-        with ai2:
-            ai_allow_paid = st.checkbox(
-                "💳 Paid erlauben",
-                value=bool(rule.ai_allow_paid),
-                help=AI_ALLOW_PAID_HELP,
-                key=f"{kp}_ai_paid",
-            )
+        tier_options = list(AiBrainTier)
+        ai_tier = st.selectbox(
+            "🧠 AI-Brain",
+            options=tier_options,
+            index=tier_options.index(rule.ai_tier),
+            format_func=lambda t: AI_TIER_LABELS[t],
+            help=AI_BRAIN_TIER_HELP,
+            key=f"{kp}_ai_tier",
+        )
 
         st.divider()
         st.caption("🔧 **Rectify Saved Value / State** (fix bogus readings or reset trigger flags)")
@@ -157,7 +147,7 @@ def render_rule_editor_panel(
                 _save_edits(
                     rule, title, search_query, target_url, threshold,
                     condition_desc, trigger_mode, cooldown_minutes, notify_email,
-                    ai_tier, ai_allow_paid,
+                    ai_tier,
                     last_value_text, reset_state, reset_baseline,
                     repository, dispatcher, run_now=False,
                 )
@@ -166,7 +156,7 @@ def render_rule_editor_panel(
                 _save_edits(
                     rule, title, search_query, target_url, threshold,
                     condition_desc, trigger_mode, cooldown_minutes, notify_email,
-                    ai_tier, ai_allow_paid,
+                    ai_tier,
                     last_value_text, reset_state, reset_baseline,
                     repository, dispatcher, run_now=True,
                 )
@@ -290,7 +280,6 @@ def _save_edits(
     cooldown_minutes: int,
     notify_email: str,
     ai_tier: AiBrainTier,
-    ai_allow_paid: bool,
     last_value_text: str,
     reset_state: bool,
     reset_baseline: bool,
@@ -325,7 +314,6 @@ def _save_edits(
             cooldown_minutes=max(0, cooldown_minutes),
             notify_email=clean_email,
             ai_tier=ai_tier,
-            ai_allow_paid=bool(ai_allow_paid),
             status=next_status,
             last_value_text=clean_last_val,
             last_condition_met=False if reset_state else rule.last_condition_met,

@@ -125,7 +125,6 @@ class PageChangeDetector:
             system_instruction=self._system_prompt or "Prüfe, ob die relevante Änderung eingetreten ist.",
             schema_cls=AiChangeEvaluation,
             tier=rule.ai_tier.value,
-            allow_paid=rule.ai_allow_paid,
         )
         badge = res.extracted_status.strip() or ("Relevante Änderung" if res.relevant_change else "Irrelevante Änderung")
         trace.llm_status = badge[:80]

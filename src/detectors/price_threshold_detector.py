@@ -169,7 +169,7 @@ class PriceThresholdDetector:
     ) -> tuple[float, str, str, str]:
         trace.provider = "direct_http"
         final_url, extracted_text, raw_html = self._fetch_page_content(
-            rule.target_url, rule.threshold.css_selector, trace, allow_paid=rule.ai_allow_paid
+            rule.target_url, rule.threshold.css_selector, trace
         )
         if not extracted_text:
             trace.hint = "Prüfe, ob die Ziel-URL erreichbar ist oder ein CSS-Selektor korrigiert werden muss."
@@ -221,8 +221,6 @@ class PriceThresholdDetector:
         url: str,
         css_selector: str,
         trace: CheckTraceBuilder,
-        *,
-        allow_paid: bool = False,
     ) -> tuple[str, str, str]:
         host = _short_host(url)
         try:
@@ -242,7 +240,7 @@ class PriceThresholdDetector:
 
         fallback_fn = getattr(self._search_provider, "fetch_page_fallback", None)
         if callable(fallback_fn) and not css_selector.strip():
-            fb = _call_optional_kw(fallback_fn, url, allow_paid=allow_paid)
+            fb = fallback_fn(url)
             if fb is not None:
                 fb_url, fb_text, extractor = fb
                 trace.add_tool(extractor)
@@ -287,7 +285,6 @@ class PriceThresholdDetector:
             system_instruction=self._system_prompt or "Extrahiere den gesuchten aktuellen Zahlenwert.",
             schema_cls=AiMetricExtraction,
             tier=rule.ai_tier.value,
-            allow_paid=rule.ai_allow_paid,
         )
         if not res.value_found or res.numeric_value is None:
             trace.llm_status = f"kein Wert auf {_short_host(page_url)}"
@@ -316,7 +313,6 @@ class PriceThresholdDetector:
             self._search_provider,
             query,
             tier=rule.ai_tier.value,
-            allow_paid=rule.ai_allow_paid,
         )
         trace.merge_search(_read_search_diag(self._search_provider))
         trace.raw_hits = len(search_hits)
@@ -369,7 +365,6 @@ class PriceThresholdDetector:
                 escalate_fn,
                 next_query,
                 tier=rule.ai_tier.value,
-                allow_paid=rule.ai_allow_paid,
             )
             label = "Eskalation (höheres Tier)"
         else:
@@ -377,7 +372,6 @@ class PriceThresholdDetector:
                 self._search_provider,
                 next_query,
                 tier=rule.ai_tier.value,
-                allow_paid=rule.ai_allow_paid,
             )
             label = "Zweitsuche (vereinfachte Query)"
         trace.merge_search(_read_search_diag(self._search_provider))
@@ -581,7 +575,6 @@ class PriceThresholdDetector:
                 system_instruction=self._system_prompt or "Extrahiere den aktuellen Zahlenwert wahrheitsgemäß.",
                 schema_cls=AiMetricExtraction,
                 tier=rule.ai_tier.value,
-                allow_paid=rule.ai_allow_paid,
             )
         except Exception as exc:
             trace.llm_status = f"Fehler ({type(exc).__name__}: {str(exc)[:70]})"
@@ -635,7 +628,7 @@ class PriceThresholdDetector:
         for url in direct_urls:
             seen_urls.add(url)
             final_url, page_text, _raw_html = self._fetch_page_content(
-                url, "", trace, allow_paid=rule.ai_allow_paid
+                url, "", trace
             )
             if not page_text:
                 continue

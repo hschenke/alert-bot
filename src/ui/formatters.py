@@ -28,19 +28,14 @@ AI_TIER_LABELS: dict[AiBrainTier, str] = {
 
 AI_BRAIN_TIER_HELP = (
     "Gilt gleichermaßen für KI-Analyse und Websuche dieses Alerts: "
-    "**Fast** (schnell/sparsam), **Standard** (Default, ausgewogen) oder **Deep** (maximale Tiefe)."
-)
-
-AI_ALLOW_PAID_HELP = (
-    "Ohne Haken sind strikt 0 % Kosten (Free-Only) garantiert. "
-    "Mit Haken dürfen bei Bedarf auch Paid-Modelle & -Tools genutzt werden."
+    "**Fast** (schnell/hybrid), **Standard** (Default, ausgewogen/hybrid) oder **Deep** (maximale Tiefe). "
+    "Paid-Steuerung & Monatslimit erfolgen zentral im Bot-Dashboard unter 💰 Verbrauch."
 )
 
 
-def format_ai_brain_badge(tier: AiBrainTier, allow_paid: bool) -> str:
-    """Formatiert das kompakte AI-Brain-Badge eines Alerts (z. B. `🧠 Standard · Free`)."""
-    budget = "Paid" if allow_paid else "Free"
-    return f"🧠 {AI_TIER_LABELS[tier]} · {budget}"
+def format_ai_brain_badge(tier: AiBrainTier) -> str:
+    """Formatiert das kompakte AI-Brain-Badge eines Alerts (z. B. `🧠 Standard`)."""
+    return f"🧠 {AI_TIER_LABELS[tier]}"
 
 DETECTOR_LABELS: dict[DetectorType, str] = {
     DetectorType.WEATHER_THRESHOLD: "🌡️ Weather",

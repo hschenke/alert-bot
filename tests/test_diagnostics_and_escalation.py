@@ -87,7 +87,7 @@ class _FakeBrainMultiPass:
         self.standard_result = standard_result
         self.fetched_page = fetched_page
         self.search_calls: list[dict[str, Any]] = []
-        self.fetch_calls: list[tuple[str, bool]] = []
+        self.fetch_calls: list[str] = []
 
     def __enter__(self) -> _FakeBrainMultiPass:
         return self
@@ -101,15 +101,14 @@ class _FakeBrainMultiPass:
         *,
         tier: BrainTier | str = BrainTier.STANDARD,
         max_results: int = 8,
-        allow_paid: bool | None = None,
     ) -> BrainSearchResult:
-        self.search_calls.append({"query": query, "tier": tier, "allow_paid": allow_paid})
+        self.search_calls.append({"query": query, "tier": tier})
         if tier in {BrainTier.STANDARD, "standard"} and self.standard_result is not None:
             return self.standard_result
         return self.fast_result
 
-    def fetch_page(self, url: str, *, allow_paid: bool = False) -> BrainFetchedPage:
-        self.fetch_calls.append((url, allow_paid))
+    def fetch_page(self, url: str) -> BrainFetchedPage:
+        self.fetch_calls.append(url)
         assert self.fetched_page is not None
         return self.fetched_page
 
@@ -126,7 +125,6 @@ def _bkk_rule(target_url: str = "", ai_tier: AiBrainTier = AiBrainTier.FAST) -> 
         threshold=ThresholdSpec(target_value=None, unit="%"),
         trigger_mode=TriggerMode.ON_STATE_CHANGE,
         ai_tier=ai_tier,
-        ai_allow_paid=False,
         last_value_text="2,18 %",
         created_at="2026-11-20T10:00:00+00:00",
         updated_at="2026-11-22T10:00:00+00:00",
@@ -320,7 +318,6 @@ class TestLowSignalFallbackAndEscalation:
         assert "standard" in finding.diagnostics.provider
         assert fake_brain.search_calls[1]["query"] == "BKK Firmus Zusatzbeitrag"
         assert fake_brain.search_calls[1]["tier"] == BrainTier.STANDARD
-        assert fake_brain.search_calls[1]["allow_paid"] is False
 
     def test_price_detector_uses_ai_brain_fetch_page_fallback_on_http_403(
         self, monkeypatch: pytest.MonkeyPatch
@@ -343,7 +340,7 @@ class TestLowSignalFallbackAndEscalation:
 
         finding = detector.evaluate(_bkk_rule(target_url="https://www.bkk-firmus.de/beitraege"))
         assert finding.measured_value == 2.18
-        assert fake_brain.fetch_calls == [("https://www.bkk-firmus.de/beitraege", False)]
+        assert fake_brain.fetch_calls == ["https://www.bkk-firmus.de/beitraege"]
         assert finding.diagnostics is not None
         assert "jina_reader" in finding.diagnostics.tools_used
 

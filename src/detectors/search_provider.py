@@ -52,7 +52,6 @@ class WebSearchProvider(Protocol):
         max_results: int = 10,
         *,
         tier: str = "standard",
-        allow_paid: bool = False,
     ) -> list[DiscoveredItem]: ...
 
 
@@ -62,17 +61,14 @@ def call_search_provider(
     max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK,
     *,
     tier: str = "standard",
-    allow_paid: bool = False,
 ) -> list[DiscoveredItem]:
-    """Ruft `provider.search` mit Alert-Tier/Budget auf (kompatibel mit minimalen Test-Stubs)."""
+    """Ruft `provider.search` mit Alert-Tier auf (kompatibel mit minimalen Test-Stubs)."""
     fn = provider.search
     params = inspect.signature(fn).parameters
     kwargs: dict[str, Any] = {}
     has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
     if "tier" in params or has_var_kw:
         kwargs["tier"] = tier
-    if "allow_paid" in params or has_var_kw:
-        kwargs["allow_paid"] = allow_paid
     if "max_results" in params or has_var_kw:
         return fn(query, max_results=max_results, **kwargs)
     return fn(query, **kwargs)
@@ -122,10 +118,9 @@ class FreeWebSearchProvider:
         max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK,
         *,
         tier: str = "standard",
-        allow_paid: bool = False,
     ) -> list[DiscoveredItem]:
         """Sucht prioritär über DuckDuckGo/Yahoo und ergänzt bei Bedarf frische Google News."""
-        _ = (tier, allow_paid)
+        _ = tier
         clean_query = query.strip()
         if not clean_query:
             self._local.last_diag = None
@@ -264,7 +259,7 @@ def _format_brain_tool_errors(search_res: object) -> list[str]:
 
 
 class BrainWebSearchProvider:
-    """Web-Such-Provider über `ai_brain` mit Alert-spezifischem Tier/Budget & Free-Fallback."""
+    """Web-Such-Provider über `ai_brain` mit Alert-spezifischem Tier-Routing & Free-Fallback."""
 
     def __init__(
         self,
@@ -283,9 +278,8 @@ class BrainWebSearchProvider:
         max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK,
         *,
         tier: str = "standard",
-        allow_paid: bool = False,
     ) -> list[DiscoveredItem]:
-        """Führt `ai_brain`-Suche mit dem konfigurierten Alert-Tier/Budget aus + Free-Fallback."""
+        """Führt `ai_brain`-Suche mit dem konfigurierten Alert-Tier aus + Free-Fallback."""
         clean_query = query.strip()
         if not clean_query:
             self._local.last_diag = None
@@ -298,7 +292,6 @@ class BrainWebSearchProvider:
                     clean_query,
                     tier=tier_enum,
                     max_results=limit,
-                    allow_paid=bool(allow_paid),
                 )
         except BrainError as exc:
             logger.warning("AI-Brain Websuche fehlgeschlagen (%s) – nutze FreeWebSearchProvider.", exc)
@@ -311,9 +304,8 @@ class BrainWebSearchProvider:
         max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK,
         *,
         tier: str = "standard",
-        allow_paid: bool = False,
     ) -> list[DiscoveredItem]:
-        """Eskaliert bei leerer/schwacher Erstsuche gezielt auf das nächsthöhere Tier (Budget bleibt strikt gewahrt)."""
+        """Eskaliert bei leerer/schwacher Erstsuche gezielt auf das nächsthöhere Tier."""
         clean_query = query.strip()
         if not clean_query:
             return []
@@ -326,23 +318,17 @@ class BrainWebSearchProvider:
                     clean_query,
                     tier=next_tier,
                     max_results=limit,
-                    allow_paid=bool(allow_paid),
                 )
         except BrainError as exc:
             logger.warning("AI-Brain Eskalation (%s) fehlgeschlagen (%s) – nutze Free-Fallback.", next_tier.value, exc)
             return self._fallback_with_diag(clean_query, limit, f"ai_brain ({next_tier.value}): {exc}")
         return self._process_brain_result(clean_query, search_res, limit)
 
-    def fetch_page_fallback(
-        self,
-        url: str,
-        *,
-        allow_paid: bool = False,
-    ) -> tuple[str, str, str] | None:
-        """Lädt blockierte/JS-lastige Seiten über `ai_brain.fetch_page` gemäß Alert-Budget."""
+    def fetch_page_fallback(self, url: str) -> tuple[str, str, str] | None:
+        """Lädt blockierte/JS-lastige Seiten über `ai_brain.fetch_page`."""
         try:
             with ai_brain.connect() as brain:
-                page = brain.fetch_page(url, allow_paid=bool(allow_paid))
+                page = brain.fetch_page(url)
                 if page.text_content.strip():
                     return page.url, page.text_content, page.extractor_used or "ai_brain_fetch"
         except Exception as exc:

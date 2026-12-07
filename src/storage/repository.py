@@ -61,10 +61,6 @@ class SqlAlertRepository:
             self._executor.execute(
                 "ALTER TABLE alert_rules ADD COLUMN ai_tier TEXT NOT NULL DEFAULT 'standard'"
             )
-        if "ai_allow_paid" not in cols:
-            self._executor.execute(
-                "ALTER TABLE alert_rules ADD COLUMN ai_allow_paid INTEGER NOT NULL DEFAULT 0"
-            )
 
     def upsert_rule(self, rule: AlertRule) -> None:
         """Erstellt oder aktualisiert eine Alert-Regel vollständig parametrisiert."""
@@ -74,7 +70,7 @@ class SqlAlertRepository:
             search_query, target_url, condition_description, threshold_json,
             trigger_mode, check_interval_minutes, cooldown_minutes,
             notify_on_first_match, notify_email, channels_json,
-            ai_tier, ai_allow_paid,
+            ai_tier,
             last_checked_at, next_check_at, last_triggered_at, last_triggered_value,
             last_condition_met, last_value_text, last_content_hash,
             last_error, consecutive_failures, total_triggers, baseline_seeded,
@@ -84,7 +80,7 @@ class SqlAlertRepository:
             ?, ?, ?, ?,
             ?, ?, ?,
             ?, ?, ?,
-            ?, ?,
+            ?,
             ?, ?, ?, ?,
             ?, ?, ?,
             ?, ?, ?, ?,
@@ -106,7 +102,6 @@ class SqlAlertRepository:
             notify_email = excluded.notify_email,
             channels_json = excluded.channels_json,
             ai_tier = excluded.ai_tier,
-            ai_allow_paid = excluded.ai_allow_paid,
             last_checked_at = excluded.last_checked_at,
             next_check_at = excluded.next_check_at,
             last_triggered_at = excluded.last_triggered_at,
@@ -137,7 +132,6 @@ class SqlAlertRepository:
             rule.notify_email,
             serialize_channels(rule.channels),
             rule.ai_tier.value,
-            int(rule.ai_allow_paid),
             rule.last_checked_at,
             rule.next_check_at,
             rule.last_triggered_at,

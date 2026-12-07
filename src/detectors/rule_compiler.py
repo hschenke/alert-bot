@@ -105,7 +105,6 @@ class AlertRuleCompiler:
         notify_email: str = "",
         *,
         ai_tier: AiBrainTier = AiBrainTier.STANDARD,
-        ai_allow_paid: bool = False,
     ) -> CompiledAlertDraft:
         """Erzeugt einen strukturierten Regel-Entwurf per KI oder lokaler Heuristik."""
         _ = notify_email
@@ -118,7 +117,6 @@ class AlertRuleCompiler:
                     system_instruction=self._compiler_prompt or "Übersetze den Wunsch in eine präzise Alert-Regel.",
                     schema_cls=CompiledAlertDraft,
                     tier=ai_tier.value,
-                    allow_paid=ai_allow_paid,
                 )
                 if (
                     draft.detector_type == DetectorType.PRICE_THRESHOLD.value
@@ -142,7 +140,6 @@ class AlertRuleCompiler:
         cooldown_minutes: int = DEFAULT_COOLDOWN_MINUTES,
         existing_id: str | None = None,
         ai_tier: AiBrainTier = AiBrainTier.STANDARD,
-        ai_allow_paid: bool = False,
     ) -> AlertRule:
         """Baut aus einem Entwurf eine vollständig validierte, sofort ausführbare `AlertRule`."""
         clean_prompt = validate_user_prompt(user_prompt)
@@ -188,7 +185,6 @@ class AlertRuleCompiler:
             notify_email=clean_email,
             channels=(ChannelType.EMAIL,),
             ai_tier=ai_tier,
-            ai_allow_paid=bool(ai_allow_paid),
             next_check_at=now_iso,
             created_at=now_iso,
             updated_at=now_iso,

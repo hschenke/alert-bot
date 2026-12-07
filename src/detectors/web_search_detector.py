@@ -80,7 +80,6 @@ class WebSearchDetector:
                 self._search_provider,
                 query,
                 tier=rule.ai_tier.value,
-                allow_paid=rule.ai_allow_paid,
             )
             if query
             else []
@@ -156,7 +155,6 @@ class WebSearchDetector:
             system_instruction=self._system_prompt or "Prüfe aktuelle Web-Treffer präzise und wahrheitsgemäß.",
             schema_cls=AiSearchEvaluation,
             tier=rule.ai_tier.value,
-            allow_paid=rule.ai_allow_paid,
         )
         return self._build_finding_from_evaluation(rule, evaluation, candidates)
 

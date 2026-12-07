@@ -139,7 +139,6 @@ class WeatherThresholdDetector:
             unit=unit,
             trace=trace,
             ai_tier=rule.ai_tier.value,
-            ai_allow_paid=rule.ai_allow_paid,
         )
 
         met = evaluate_numeric_operator(measured, op, target)
@@ -169,7 +168,6 @@ class WeatherThresholdDetector:
         trace: CheckTraceBuilder,
         *,
         ai_tier: str = "standard",
-        ai_allow_paid: bool = False,
     ) -> tuple[float, str, str]:
         coords = self._try_geocode(location, trace)
         resolved_place = coords[2] if coords else location
@@ -198,7 +196,6 @@ class WeatherThresholdDetector:
             unit,
             trace,
             ai_tier=ai_tier,
-            ai_allow_paid=ai_allow_paid,
         )
 
     def _fetch_json_resilient(self, url: str, attempts: int = WEATHER_API_RETRIES) -> dict[str, Any]:
@@ -315,7 +312,6 @@ class WeatherThresholdDetector:
         trace: CheckTraceBuilder,
         *,
         ai_tier: str = "standard",
-        ai_allow_paid: bool = False,
     ) -> tuple[float, str, str]:
         trace.stage = "weather_web_fallback"
         query = f"Wetter {location} {label} aktuell heute"
@@ -323,7 +319,6 @@ class WeatherThresholdDetector:
             self._search_provider,
             query,
             tier=ai_tier,
-            allow_paid=ai_allow_paid,
         )
         getter = getattr(self._search_provider, "get_last_search_diagnostics", None)
         trace.merge_search(getter() if callable(getter) else None)
@@ -359,7 +354,6 @@ class WeatherThresholdDetector:
                     system_instruction=self._metric_prompt or "Extrahiere den aktuellen Wetter-Messwert präzise.",
                     schema_cls=AiMetricExtraction,
                     tier=ai_tier,
-                    allow_paid=ai_allow_paid,
                 )
                 if res.value_found and res.numeric_value is not None:
                     val = float(res.numeric_value)

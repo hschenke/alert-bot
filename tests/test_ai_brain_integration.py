@@ -1,4 +1,4 @@
-"""Gemockte Unit-Tests für `ai_brain`-Adapter, Per-Alert Tier/Budget-Routing, Fallbacks & UI."""
+"""Gemockte Unit-Tests für `ai_brain`-Adapter, Per-Alert Tier-Routing, Fallbacks & UI."""
 
 from __future__ import annotations
 
@@ -87,7 +87,6 @@ class _FakeBrainSession:
         *,
         tier: BrainTier | str = BrainTier.STANDARD,
         system_instruction: str = "",
-        allow_paid: bool | None = None,
     ) -> tuple[SchemaT, str]:
         self.structured_calls.append(
             {
@@ -95,7 +94,6 @@ class _FakeBrainSession:
                 "schema_cls": schema_cls,
                 "tier": tier,
                 "system_instruction": system_instruction,
-                "allow_paid": allow_paid,
             }
         )
         if self.structured_error is not None:
@@ -109,14 +107,12 @@ class _FakeBrainSession:
         *,
         tier: BrainTier | str = BrainTier.STANDARD,
         max_results: int = 8,
-        allow_paid: bool | None = None,
     ) -> BrainSearchResult:
         self.search_calls.append(
             {
                 "query": query,
                 "tier": tier,
                 "max_results": max_results,
-                "allow_paid": allow_paid,
             }
         )
         if self.search_error is not None:
@@ -146,9 +142,8 @@ class _FakeFallbackGateway:
         schema_cls: type[SchemaT],
         *,
         tier: str = "standard",
-        allow_paid: bool = False,
     ) -> SchemaT:
-        _ = (tier, allow_paid)
+        _ = tier
         self.structured_calls.append((prompt, system_instruction, schema_cls))
         assert self.structured_result is not None
         return self.structured_result  # type: ignore[return-value]
@@ -160,9 +155,8 @@ class _FakeFallbackGateway:
         schema_cls: type[SchemaT],
         *,
         tier: str = "standard",
-        allow_paid: bool = False,
     ) -> SchemaT:
-        _ = (tier, allow_paid)
+        _ = tier
         self.grounded_calls.append((prompt, system_instruction, schema_cls))
         assert self.grounded_result is not None
         return self.grounded_result  # type: ignore[return-value]
@@ -190,7 +184,7 @@ class _StubHttpFetcher(SafeHttpFetcher):
 
 
 class TestBrainAlertGateway:
-    def test_generate_structured_uses_standard_default_and_explicit_tier_paid(
+    def test_generate_structured_uses_standard_default_and_explicit_tier(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         expected = CompiledAlertDraft(
@@ -209,18 +203,15 @@ class TestBrainAlertGateway:
         assert result_default == expected
         assert fake_brain.entered and fake_brain.exited
         assert fake_brain.structured_calls[0]["tier"] == BrainTier.STANDARD
-        assert fake_brain.structured_calls[0]["allow_paid"] is False
 
-        result_deep_paid = BrainAlertGateway().generate_structured(
+        result_deep = BrainAlertGateway().generate_structured(
             prompt="Überwache Goldpreis Deep",
             system_instruction="Kompiliere präzise.",
             schema_cls=CompiledAlertDraft,
             tier="deep",
-            allow_paid=True,
         )
-        assert result_deep_paid == expected
+        assert result_deep == expected
         assert fake_brain.structured_calls[1]["tier"] == BrainTier.DEEP
-        assert fake_brain.structured_calls[1]["allow_paid"] is True
 
     def test_generate_structured_falls_back_to_gemini_on_brain_error(
         self, monkeypatch: pytest.MonkeyPatch
@@ -252,7 +243,7 @@ class TestBrainAlertGateway:
         with pytest.raises(LLMProviderError, match="AI-Brain Strukturanalyse fehlgeschlagen"):
             BrainAlertGateway().generate_structured("prompt", "sys", CompiledAlertDraft)
 
-    def test_generate_grounded_structured_applies_same_tier_and_paid_to_search_and_llm(
+    def test_generate_grounded_structured_applies_same_tier_to_search_and_llm(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         search_res = BrainSearchResult(
@@ -286,18 +277,15 @@ class TestBrainAlertGateway:
             system_instruction="Extrahiere exakt.",
             schema_cls=AiMetricExtraction,
             tier="deep",
-            allow_paid=True,
         )
 
         assert result == expected
         assert fake_brain.entered and fake_brain.exited
         assert fake_brain.search_calls[0]["query"] == "Goldpreis Euro Feinunze"
         assert fake_brain.search_calls[0]["tier"] == BrainTier.DEEP
-        assert fake_brain.search_calls[0]["allow_paid"] is True
 
         synth_call = fake_brain.structured_calls[0]
         assert synth_call["tier"] == BrainTier.DEEP
-        assert synth_call["allow_paid"] is True
         assert "https://finance.example.com/gold" in synth_call["prompt"]
         assert "javascript:" not in synth_call["prompt"]
 
@@ -391,7 +379,7 @@ class TestBrainAlertGateway:
 
 
 class TestBrainWebSearchProvider:
-    def test_maps_citations_sanitizes_urls_deduplicates_and_uses_alert_tier_and_paid(
+    def test_maps_citations_sanitizes_urls_deduplicates_and_uses_alert_tier(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         search_res = BrainSearchResult(
@@ -419,7 +407,7 @@ class TestBrainWebSearchProvider:
         monkeypatch.setattr(ai_brain, "connect", lambda: fake_brain)
 
         provider = BrainWebSearchProvider(http_fetcher=_StubHttpFetcher())
-        items = provider.search("BKK firmus Zusatzbeitrag", max_results=5, tier="fast", allow_paid=True)
+        items = provider.search("BKK firmus Zusatzbeitrag", max_results=5, tier="fast")
 
         assert fake_brain.entered and fake_brain.exited
         assert fake_brain.search_calls == [
@@ -427,7 +415,6 @@ class TestBrainWebSearchProvider:
                 "query": "BKK firmus Zusatzbeitrag",
                 "tier": BrainTier.FAST,
                 "max_results": 5,
-                "allow_paid": True,
             }
         ]
         assert len(items) == 2
@@ -515,7 +502,7 @@ class TestFactoriesAndPerAlertPropagation:
         monkeypatch.setattr(ai_brain, "is_configured", lambda: False)
         assert isinstance(create_web_search_provider(http), FreeWebSearchProvider)
 
-    def test_engine_propagates_alert_tier_and_paid_equally_to_search_and_llm(
+    def test_engine_propagates_alert_tier_equally_to_search_and_llm(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         search_res = BrainSearchResult(
@@ -537,14 +524,13 @@ class TestFactoriesAndPerAlertPropagation:
         repo = SqlAlertRepository(SqliteExecutor(":memory:"))
         try:
             rule = AlertRule(
-                id="deep_paid_rule",
+                id="deep_tier_rule",
                 title="Wohnungen Berlin",
                 user_prompt="3-Zimmer Wohnung Berlin",
                 detector_type=DetectorType.WEB_SEARCH,
                 search_query="Wohnung Berlin",
                 trigger_mode=TriggerMode.EVERY_NEW_ITEM,
                 ai_tier=AiBrainTier.DEEP,
-                ai_allow_paid=True,
                 created_at="2026-12-01T10:00:00+00:00",
                 updated_at="2026-12-01T10:00:00+00:00",
             )
@@ -554,10 +540,8 @@ class TestFactoriesAndPerAlertPropagation:
 
             assert len(fake_brain.search_calls) == 1
             assert fake_brain.search_calls[0]["tier"] == BrainTier.DEEP
-            assert fake_brain.search_calls[0]["allow_paid"] is True
             assert len(fake_brain.structured_calls) == 1
             assert fake_brain.structured_calls[0]["tier"] == BrainTier.DEEP
-            assert fake_brain.structured_calls[0]["allow_paid"] is True
         finally:
             repo.close()
 
@@ -631,33 +615,32 @@ class TestPerAlertAiBrainOptionsUI:
         assert not any("Settings" in lbl for lbl in sidebar_labels)
         assert len(sidebar_labels) == 3
 
-        # Active Alert Card zeigt Default-Badge "🧠 Standard · Free"
-        assert any("Standard · Free" in c.value for c in at.caption)
+        # Active Alert Card zeigt Default-Badge "🧠 Standard" ohne Free/Paid-Suffix
+        assert any("🧠 Standard" in c.value for c in at.caption)
+        assert not any("· Free" in c.value or "· Paid" in c.value for c in at.caption)
 
-        # Edit Alert: kompakte AI-Brain-Optionen (Fast/Standard/Deep + Paid) ändern & speichern
+        # Edit Alert: kompakte AI-Brain-Option (Fast/Standard/Deep ohne Paid-Checkbox) ändern & speichern
         at = at.button(key="edit_r_ai_1").click().run()
         assert not at.exception
         assert at.selectbox(key="ed_r_ai_1_ai_tier").value == AiBrainTier.STANDARD
-        assert at.checkbox(key="ed_r_ai_1_ai_paid").value is False
+        assert not any(c.key == "ed_r_ai_1_ai_paid" for c in at.checkbox)
 
         at.selectbox(key="ed_r_ai_1_ai_tier").select(AiBrainTier.DEEP)
-        at.checkbox(key="ed_r_ai_1_ai_paid").check()
         at = at.button(key="ed_r_ai_1_save").click().run()
         assert not at.exception
-        assert any("Deep · Paid" in c.value for c in at.caption)
+        assert any("🧠 Deep" in c.value for c in at.caption)
 
         verify_repo = SqlAlertRepository(SqliteExecutor(db_file))
         try:
             updated = verify_repo.get_rule("r_ai_1")
             assert updated is not None
             assert updated.ai_tier == AiBrainTier.DEEP
-            assert updated.ai_allow_paid is True
         finally:
             verify_repo.close()
 
-        # New Alert View: Standard ist Default, Paid=False ist Default
+        # New Alert View: Standard ist Default, keine Paid-Checkbox mehr vorhanden
         new_btn = next(b for b in at.sidebar.button if "New Alert" in b.label)
         at = new_btn.click().run()
         assert not at.exception
         assert at.selectbox(key="new_alert_ai_tier").value == AiBrainTier.STANDARD
-        assert at.checkbox(key="new_alert_ai_paid").value is False
+        assert not any(c.key == "new_alert_ai_paid" for c in at.checkbox)

@@ -121,7 +121,7 @@ def _render_rule_header(rule: AlertRule) -> None:
         st.caption(
             f"{DETECTOR_LABELS[rule.detector_type]}  •  "
             f"Interval: **{format_interval_label(rule.check_interval_minutes)}**  •  "
-            f"**{format_ai_brain_badge(rule.ai_tier, rule.ai_allow_paid)}**  •  "
+            f"**{format_ai_brain_badge(rule.ai_tier)}**  •  "
             f"{TRIGGER_LABELS[rule.trigger_mode]}"
         )
     with top_right:
