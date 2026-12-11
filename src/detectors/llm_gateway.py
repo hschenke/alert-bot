@@ -29,14 +29,11 @@ _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 
 def resolve_brain_tier(raw_tier: str | BrainTier | None) -> BrainTier:
-    """Konvertiert einen Tier-Wert sicher in `BrainTier` (`STANDARD` als Default)."""
-    if isinstance(raw_tier, BrainTier):
-        return raw_tier
-    cleaned = str(raw_tier or "standard").strip().lower()
-    for member in BrainTier:
-        if member.value == cleaned:
-            return member
-    return BrainTier.STANDARD
+    """Konvertiert einen Tier-Wert (inkl. Legacy `fast`/`standard`/`deep`) sicher in `BrainTier` (`FREE` als Default)."""
+    try:
+        return ai_brain.normalize_brain_tier(raw_tier, default=BrainTier.FREE)
+    except ValueError:
+        return BrainTier.FREE
 
 
 class AlertLLMGateway(Protocol):
@@ -48,7 +45,7 @@ class AlertLLMGateway(Protocol):
         system_instruction: str,
         schema_cls: type[SchemaT],
         *,
-        tier: str = "standard",
+        tier: str = "free",
     ) -> SchemaT: ...
 
     def generate_grounded_structured(
@@ -57,7 +54,7 @@ class AlertLLMGateway(Protocol):
         system_instruction: str,
         schema_cls: type[SchemaT],
         *,
-        tier: str = "standard",
+        tier: str = "free",
     ) -> SchemaT: ...
 
 
@@ -67,7 +64,7 @@ def call_llm_structured(
     system_instruction: str,
     schema_cls: type[SchemaT],
     *,
-    tier: str = "standard",
+    tier: str = "free",
 ) -> SchemaT:
     """Ruft `generate_structured` mit Alert-Tier auf (kompatibel mit minimalen Test-Stubs)."""
     fn = llm.generate_structured
@@ -158,7 +155,7 @@ class GeminiAlertGateway:
         return chain or list(CANDIDATE_MODELS)
 
     def _models_for_tier(self, tier: str) -> list[str]:
-        if str(tier or "").strip().lower() == "deep" and self._settings.gemini_deep_model in self._models:
+        if resolve_brain_tier(tier) == BrainTier.PAID and self._settings.gemini_deep_model in self._models:
             deep = self._settings.gemini_deep_model
             return [deep, *[m for m in self._models if m != deep]]
         return self._models
@@ -169,7 +166,7 @@ class GeminiAlertGateway:
         system_instruction: str,
         schema_cls: type[SchemaT],
         *,
-        tier: str = "standard",
+        tier: str = "free",
     ) -> SchemaT:
         """Erzeugt validierten JSON-Structured-Output gemäß `schema_cls`."""
         models = self._models_for_tier(tier)
@@ -212,7 +209,7 @@ class GeminiAlertGateway:
         system_instruction: str,
         schema_cls: type[SchemaT],
         *,
-        tier: str = "standard",
+        tier: str = "free",
     ) -> SchemaT:
         """
         Führt Web-Recherche durch und überführt Fakten + verifizierte Quell-URLs
@@ -397,7 +394,7 @@ class BrainAlertGateway:
         system_instruction: str,
         schema_cls: type[SchemaT],
         *,
-        tier: str = "standard",
+        tier: str = "free",
     ) -> SchemaT:
         """Erzeugt validierten JSON-Structured-Output über `ai_brain` gemäß Alert-Tier."""
         tier_enum = resolve_brain_tier(tier)
@@ -431,7 +428,7 @@ class BrainAlertGateway:
         grounded_text: str,
         citations: list[tuple[str, str]],
         *,
-        tier: str = "standard",
+        tier: str = "free",
     ) -> SchemaT:
         synthesis_prompt = _build_synthesis_prompt(prompt, grounded_text, citations)
         tier_enum = resolve_brain_tier(tier)
@@ -466,7 +463,7 @@ class BrainAlertGateway:
         system_instruction: str,
         schema_cls: type[SchemaT],
         *,
-        tier: str = "standard",
+        tier: str = "free",
     ) -> SchemaT:
         """Führt Websuche + Synthese über `ai_brain` mit identischem Alert-Tier aus."""
         query = _extract_search_query(prompt)

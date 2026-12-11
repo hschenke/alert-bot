@@ -167,7 +167,7 @@ class WeatherThresholdDetector:
         unit: str,
         trace: CheckTraceBuilder,
         *,
-        ai_tier: str = "standard",
+        ai_tier: str = "free",
     ) -> tuple[float, str, str]:
         coords = self._try_geocode(location, trace)
         resolved_place = coords[2] if coords else location
@@ -311,7 +311,7 @@ class WeatherThresholdDetector:
         unit: str,
         trace: CheckTraceBuilder,
         *,
-        ai_tier: str = "standard",
+        ai_tier: str = "free",
     ) -> tuple[float, str, str]:
         trace.stage = "weather_web_fallback"
         query = f"Wetter {location} {label} aktuell heute"

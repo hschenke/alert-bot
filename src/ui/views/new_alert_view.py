@@ -111,9 +111,9 @@ def _compile_into_session(settings: AppSettings, raw_prompt: str) -> None:
     try:
         with st.spinner("Compiling alert rule..."):
             compiler = _build_compiler(settings)
-            selected_tier = st.session_state.get("new_alert_ai_tier", AiBrainTier.STANDARD)
+            selected_tier = st.session_state.get("new_alert_ai_tier", AiBrainTier.FREE)
             if not isinstance(selected_tier, AiBrainTier):
-                selected_tier = AiBrainTier.STANDARD
+                selected_tier = AiBrainTier.FREE
             draft = compiler.compile_from_prompt(
                 raw_prompt,
                 settings.email_to,
@@ -257,7 +257,7 @@ def _render_rule_editor_form(
         ai_tier = st.selectbox(
             "🧠 AI-Brain",
             options=tier_options,
-            index=tier_options.index(AiBrainTier.STANDARD),
+            index=tier_options.index(AiBrainTier.FREE),
             format_func=lambda t: AI_TIER_LABELS[t],
             help=AI_BRAIN_TIER_HELP,
             key="new_alert_ai_tier",

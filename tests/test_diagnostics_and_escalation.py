@@ -79,12 +79,12 @@ class _FakeBrainMultiPass:
     def __init__(
         self,
         *,
-        fast_result: BrainSearchResult,
-        standard_result: BrainSearchResult | None = None,
+        free_result: BrainSearchResult,
+        paid_result: BrainSearchResult | None = None,
         fetched_page: BrainFetchedPage | None = None,
     ) -> None:
-        self.fast_result = fast_result
-        self.standard_result = standard_result
+        self.free_result = free_result
+        self.paid_result = paid_result
         self.fetched_page = fetched_page
         self.search_calls: list[dict[str, Any]] = []
         self.fetch_calls: list[str] = []
@@ -99,13 +99,13 @@ class _FakeBrainMultiPass:
         self,
         query: str,
         *,
-        tier: BrainTier | str = BrainTier.STANDARD,
+        tier: BrainTier | str = BrainTier.FREE,
         max_results: int = 8,
     ) -> BrainSearchResult:
         self.search_calls.append({"query": query, "tier": tier})
-        if tier in {BrainTier.STANDARD, "standard"} and self.standard_result is not None:
-            return self.standard_result
-        return self.fast_result
+        if tier in {BrainTier.PAID, "paid"} and self.paid_result is not None:
+            return self.paid_result
+        return self.free_result
 
     def fetch_page(self, url: str) -> BrainFetchedPage:
         self.fetch_calls.append(url)
@@ -113,7 +113,7 @@ class _FakeBrainMultiPass:
         return self.fetched_page
 
 
-def _bkk_rule(target_url: str = "", ai_tier: AiBrainTier = AiBrainTier.FAST) -> AlertRule:
+def _bkk_rule(target_url: str = "", ai_tier: AiBrainTier = AiBrainTier.FREE) -> AlertRule:
     return AlertRule(
         id="bkk_prod",
         title="BKK Firmus Zusatzbeitragssatz überwachen",
@@ -189,9 +189,9 @@ class TestLowSignalFallbackAndEscalation:
     def test_brain_search_supplements_with_free_fallback_when_only_news_and_wiki_returned(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        fast_only_low_signal = BrainSearchResult(
+        free_only_low_signal = BrainSearchResult(
             query="BKK Firmus Zusatzbeitragssatz aktuell",
-            tier=BrainTier.FAST,
+            tier=BrainTier.FREE,
             tools_executed=["yahoo_search", "searxng_public", "google_news_rss", "wikipedia_api"],
             tool_errors={"searxng_public": "timeout"},
             citations=[
@@ -210,7 +210,7 @@ class TestLowSignalFallbackAndEscalation:
             ],
             latency_ms=3200,
         )
-        fake_brain = _FakeBrainMultiPass(fast_result=fast_only_low_signal)
+        fake_brain = _FakeBrainMultiPass(free_result=free_only_low_signal)
         monkeypatch.setattr(ai_brain, "connect", lambda: fake_brain)
 
         ddg_html = """
@@ -236,9 +236,9 @@ class TestLowSignalFallbackAndEscalation:
     def test_price_detector_escalates_tier_and_extracts_from_gemini_grounding_page(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        fast_low_signal = BrainSearchResult(
+        free_low_signal = BrainSearchResult(
             query="BKK Firmus Zusatzbeitragssatz aktuell",
-            tier=BrainTier.FAST,
+            tier=BrainTier.FREE,
             tools_executed=["yahoo_search", "google_news_rss", "wikipedia_api"],
             citations=[
                 BrainCitation(
@@ -255,9 +255,9 @@ class TestLowSignalFallbackAndEscalation:
                 ),
             ],
         )
-        standard_grounded = BrainSearchResult(
+        paid_grounded = BrainSearchResult(
             query="BKK Firmus Zusatzbeitrag",
-            tier=BrainTier.STANDARD,
+            tier=BrainTier.PAID,
             tools_executed=["yahoo_search", "gemini_google_search"],
             citations=[
                 BrainCitation(
@@ -269,8 +269,8 @@ class TestLowSignalFallbackAndEscalation:
             ],
         )
         fake_brain = _FakeBrainMultiPass(
-            fast_result=fast_low_signal,
-            standard_result=standard_grounded,
+            free_result=free_low_signal,
+            paid_result=paid_grounded,
         )
         monkeypatch.setattr(ai_brain, "connect", lambda: fake_brain)
 
@@ -315,15 +315,15 @@ class TestLowSignalFallbackAndEscalation:
         assert finding.measured_value == 2.18
         assert finding.source_url == "https://www.bkk-firmus.de/beitraege"
         assert finding.diagnostics is not None
-        assert "standard" in finding.diagnostics.provider
+        assert "paid" in finding.diagnostics.provider
         assert fake_brain.search_calls[1]["query"] == "BKK Firmus Zusatzbeitrag"
-        assert fake_brain.search_calls[1]["tier"] == BrainTier.STANDARD
+        assert fake_brain.search_calls[1]["tier"] == BrainTier.PAID
 
     def test_price_detector_uses_ai_brain_fetch_page_fallback_on_http_403(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         fake_brain = _FakeBrainMultiPass(
-            fast_result=BrainSearchResult(query="q", tier=BrainTier.FAST),
+            free_result=BrainSearchResult(query="q", tier=BrainTier.FREE),
             fetched_page=BrainFetchedPage(
                 url="https://www.bkk-firmus.de/beitraege",
                 title="[Jina Reader] bkk-firmus.de",
@@ -351,7 +351,7 @@ class TestDiagnosticsPersistenceMigrationAndUI:
     ) -> None:
         low_signal = BrainSearchResult(
             query="BKK Firmus Zusatzbeitragssatz aktuell",
-            tier=BrainTier.FAST,
+            tier=BrainTier.FREE,
             tools_executed=["yahoo_search", "google_news_rss", "wikipedia_api"],
             citations=[
                 BrainCitation(
@@ -362,7 +362,7 @@ class TestDiagnosticsPersistenceMigrationAndUI:
                 ),
             ],
         )
-        fake_brain = _FakeBrainMultiPass(fast_result=low_signal, standard_result=low_signal)
+        fake_brain = _FakeBrainMultiPass(free_result=low_signal, paid_result=low_signal)
         monkeypatch.setattr(ai_brain, "connect", lambda: fake_brain)
 
         http = _StubHttp({"duckduckgo.com": (202, ""), "search.yahoo.com": (429, "")})
@@ -426,7 +426,7 @@ class TestDiagnosticsPersistenceMigrationAndUI:
             assert old_logs[0].details_json == ""
 
             diag_json = serialize_diagnostics(
-                CheckDiagnostics(stage="web_search", provider="ai_brain (fast)", tools_used=("yahoo_search",))
+                CheckDiagnostics(stage="web_search", provider="ai_brain (free)", tools_used=("yahoo_search",))
             )
             repo.append_check_log(
                 CheckLogEntry(
@@ -462,7 +462,7 @@ class TestDiagnosticsPersistenceMigrationAndUI:
             diag_json = serialize_diagnostics(
                 CheckDiagnostics(
                     stage="web_search",
-                    provider="ai_brain+free (fast)",
+                    provider="ai_brain+free (free)",
                     query="BKK Firmus Zusatzbeitragssatz aktuell",
                     tools_used=("yahoo_search", "google_news_rss", "wikipedia_api"),
                     tool_errors=("yahoo_search: 0 Treffer",),
@@ -497,7 +497,7 @@ class TestDiagnosticsPersistenceMigrationAndUI:
         at = AppTest.from_file(ENTRYPOINT).run()
         assert not at.exception
         assert any("nur News-/Wikipedia-Treffer" in w.value for w in at.warning)
-        assert any("ai_brain+free (fast)" in c.value for c in at.caption)
+        assert any("ai_brain+free (free)" in c.value for c in at.caption)
         assert any("Direkte Ziel-URL unter Edit hinterlegen." in c.value for c in at.caption)
 
         at = at.checkbox(key="diag_trace_bkk_prod").check().run()

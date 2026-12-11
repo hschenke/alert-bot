@@ -21,20 +21,20 @@ PAGE_NEW_ALERT = "➕ New Alert"
 PAGE_ALERT_HISTORY = ":material/notifications: Alert History"
 
 AI_TIER_LABELS: dict[AiBrainTier, str] = {
-    AiBrainTier.FAST: "Fast",
-    AiBrainTier.STANDARD: "Standard",
-    AiBrainTier.DEEP: "Deep",
+    AiBrainTier.FREE: "Free",
+    AiBrainTier.PAID: "Paid",
 }
 
 AI_BRAIN_TIER_HELP = (
     "Gilt gleichermaßen für KI-Analyse und Websuche dieses Alerts: "
-    "**Fast** (schnell/hybrid), **Standard** (Default, ausgewogen/hybrid) oder **Deep** (maximale Tiefe). "
+    "**Free** (strikt $0 Free-Only mit automatischem Failover) oder "
+    "**Paid** (Dual-Slot Free+Paid Hybrid + Smart-Merge mit Free-Fallback). "
     "Paid-Steuerung & Monatslimit erfolgen zentral im Bot-Dashboard unter 💰 Verbrauch."
 )
 
 
 def format_ai_brain_badge(tier: AiBrainTier) -> str:
-    """Formatiert das kompakte AI-Brain-Badge eines Alerts (z. B. `🧠 Standard`)."""
+    """Formatiert das kompakte AI-Brain-Badge eines Alerts (`🧠 Free` / `🧠 Paid`)."""
     return f"🧠 {AI_TIER_LABELS[tier]}"
 
 DETECTOR_LABELS: dict[DetectorType, str] = {

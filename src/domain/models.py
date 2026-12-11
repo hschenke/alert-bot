@@ -81,7 +81,7 @@ class AlertRule:
     notify_on_first_match: bool = True
     notify_email: str = ""
     channels: tuple[ChannelType, ...] = (ChannelType.EMAIL,)
-    ai_tier: AiBrainTier = AiBrainTier.STANDARD
+    ai_tier: AiBrainTier = AiBrainTier.FREE
     last_checked_at: str = ""
     next_check_at: str = ""
     last_triggered_at: str = ""

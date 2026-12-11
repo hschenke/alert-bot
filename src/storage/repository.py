@@ -7,7 +7,7 @@ import logging
 from collections.abc import Sequence
 
 from src.config.settings import AppSettings
-from src.domain.enums import RuleStatus
+from src.domain.enums import AiBrainTier, RuleStatus
 from src.domain.models import AlertEvent, AlertRule, CheckLogEntry, DiscoveredItem
 from src.storage.executor import SqlExecutor
 from src.storage.row_mappers import (
@@ -59,8 +59,24 @@ class SqlAlertRepository:
             )
         if "ai_tier" not in cols:
             self._executor.execute(
-                "ALTER TABLE alert_rules ADD COLUMN ai_tier TEXT NOT NULL DEFAULT 'standard'"
+                "ALTER TABLE alert_rules ADD COLUMN ai_tier TEXT NOT NULL DEFAULT 'free'"
             )
+        self._migrate_legacy_ai_tiers()
+
+    def _migrate_legacy_ai_tiers(self) -> None:
+        """Migriert Legacy-Werte (`fast` -> `free`, `standard`/`deep` -> `paid`) idempotent."""
+        self._executor.execute_batch(
+            [
+                (
+                    "UPDATE alert_rules SET ai_tier = ? WHERE LOWER(ai_tier) = ?",
+                    (AiBrainTier.FREE.value, "fast"),
+                ),
+                (
+                    "UPDATE alert_rules SET ai_tier = ? WHERE LOWER(ai_tier) IN (?, ?)",
+                    (AiBrainTier.PAID.value, "standard", "deep"),
+                ),
+            ]
+        )
 
     def upsert_rule(self, rule: AlertRule) -> None:
         """Erstellt oder aktualisiert eine Alert-Regel vollständig parametrisiert."""

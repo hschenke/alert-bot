@@ -60,7 +60,7 @@ class _StubSearchProvider:
         query: str,
         max_results: int = 10,
         *,
-        tier: str = "standard",
+        tier: str = "free",
     ) -> list[DiscoveredItem]:
         _ = (max_results, tier)
         self.queries.append(query)

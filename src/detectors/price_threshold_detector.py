@@ -673,7 +673,7 @@ class PriceThresholdDetector:
             trace.hint = (
                 f"Generische 'ab'-Preise ohne Bezug zum exakten Datum ({date_lbl}) wurden bewusst ignoriert. "
                 "Für Ryanair-Flüge gib Airline + Abflug/Ziel (IATA-Codes, z. B. BER nach PMI) + Datum an "
-                "oder erhöhe unter Edit das AI-Brain Tier auf Standard/Deep."
+                "oder stelle unter Edit das AI-Brain Tier auf Paid."
             )
             diag = trace.build()
             msg = (
@@ -685,7 +685,7 @@ class PriceThresholdDetector:
         if not all_hits:
             trace.hint = (
                 "Suchanfrage unter Edit vereinfachen, eine direkte Ziel-URL hinterlegen "
-                "oder unter Edit das AI-Brain Tier auf Standard/Deep erhöhen."
+                "oder unter Edit das AI-Brain Tier auf Paid stellen."
             )
             diag = trace.build()
             tool_note = f" (Tools: {', '.join(diag.tools_used[:4])})" if diag.tools_used else ""
@@ -705,7 +705,7 @@ class PriceThresholdDetector:
             trace.hint = (
                 "Websuche lieferte nur News-Headlines/Wikipedia ohne Live-Zahl. "
                 "Direkte Ziel-URL (offizielle Seite) unter Edit hinterlegen oder "
-                "unter Edit das AI-Brain Tier auf Standard/Deep stellen."
+                "unter Edit das AI-Brain Tier auf Paid stellen."
             )
         else:
             trace.hint = (

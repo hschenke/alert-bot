@@ -190,7 +190,7 @@ class TestSqlAlertRepository:
                     extreme_step=0.5,
                 ),
                 trigger_mode=TriggerMode.ON_NEW_EXTREME,
-                ai_tier=AiBrainTier.DEEP,
+                ai_tier=AiBrainTier.PAID,
                 last_triggered_value=-1.5,
                 created_at="2026-11-26T09:00:00+00:00",
                 updated_at="2026-11-26T09:00:00+00:00",
@@ -201,7 +201,62 @@ class TestSqlAlertRepository:
             assert loaded.trigger_mode == TriggerMode.ON_NEW_EXTREME
             assert loaded.threshold.extreme_step == 0.5
             assert loaded.last_triggered_value == -1.5
-            assert loaded.ai_tier == AiBrainTier.DEEP
+            assert loaded.ai_tier == AiBrainTier.PAID
+        finally:
+            repo.close()
+
+    def test_migrates_legacy_ai_tiers_and_maps_legacy_rows_safely(self) -> None:
+        from src.storage.row_mappers import map_row_to_rule
+
+        executor = SqliteExecutor(":memory:")
+        repo = SqlAlertRepository(executor)
+        try:
+            for rule_id, legacy_tier in (
+                ("r_fast", "fast"),
+                ("r_std", "standard"),
+                ("r_deep", "deep"),
+                ("r_free", "free"),
+                ("r_paid", "paid"),
+            ):
+                executor.execute(
+                    """
+                    INSERT INTO alert_rules (
+                        id, title, user_prompt, detector_type, ai_tier, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        rule_id,
+                        f"Rule {rule_id}",
+                        "Test prompt",
+                        DetectorType.WEB_SEARCH.value,
+                        legacy_tier,
+                        "2026-11-26T09:00:00+00:00",
+                        "2026-11-26T09:00:00+00:00",
+                    ),
+                )
+
+            # Idempotente Migration ausführen (wie beim App-/Worker-Start)
+            repo.initialize_schema()
+            repo.initialize_schema()
+
+            assert repo.get_rule("r_fast").ai_tier == AiBrainTier.FREE  # type: ignore[union-attr]
+            assert repo.get_rule("r_std").ai_tier == AiBrainTier.PAID  # type: ignore[union-attr]
+            assert repo.get_rule("r_deep").ai_tier == AiBrainTier.PAID  # type: ignore[union-attr]
+            assert repo.get_rule("r_free").ai_tier == AiBrainTier.FREE  # type: ignore[union-attr]
+            assert repo.get_rule("r_paid").ai_tier == AiBrainTier.PAID  # type: ignore[union-attr]
+
+            # Direktes Row-Mapping von unmigrierten Legacy-Strings & Fallback
+            base_row = {
+                "id": "r_map",
+                "title": "Mapper Test",
+                "user_prompt": "Test",
+                "detector_type": "web_search",
+            }
+            assert map_row_to_rule({**base_row, "ai_tier": "fast"}).ai_tier == AiBrainTier.FREE
+            assert map_row_to_rule({**base_row, "ai_tier": "standard"}).ai_tier == AiBrainTier.PAID
+            assert map_row_to_rule({**base_row, "ai_tier": "deep"}).ai_tier == AiBrainTier.PAID
+            assert map_row_to_rule({**base_row, "ai_tier": "invalid"}).ai_tier == AiBrainTier.FREE
+            assert map_row_to_rule({**base_row, "ai_tier": ""}).ai_tier == AiBrainTier.FREE
         finally:
             repo.close()
 

@@ -51,7 +51,7 @@ class WebSearchProvider(Protocol):
         query: str,
         max_results: int = 10,
         *,
-        tier: str = "standard",
+        tier: str = "free",
     ) -> list[DiscoveredItem]: ...
 
 
@@ -60,7 +60,7 @@ def call_search_provider(
     query: str,
     max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK,
     *,
-    tier: str = "standard",
+    tier: str = "free",
 ) -> list[DiscoveredItem]:
     """Ruft `provider.search` mit Alert-Tier auf (kompatibel mit minimalen Test-Stubs)."""
     fn = provider.search
@@ -117,7 +117,7 @@ class FreeWebSearchProvider:
         query: str,
         max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK,
         *,
-        tier: str = "standard",
+        tier: str = "free",
     ) -> list[DiscoveredItem]:
         """Sucht prioritär über DuckDuckGo/Yahoo und ergänzt bei Bedarf frische Google News."""
         _ = tier
@@ -277,7 +277,7 @@ class BrainWebSearchProvider:
         query: str,
         max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK,
         *,
-        tier: str = "standard",
+        tier: str = "free",
     ) -> list[DiscoveredItem]:
         """Führt `ai_brain`-Suche mit dem konfigurierten Alert-Tier aus + Free-Fallback."""
         clean_query = query.strip()
@@ -303,15 +303,15 @@ class BrainWebSearchProvider:
         query: str,
         max_results: int = MAX_DISCOVERED_ITEMS_PER_CHECK,
         *,
-        tier: str = "standard",
+        tier: str = "free",
     ) -> list[DiscoveredItem]:
-        """Eskaliert bei leerer/schwacher Erstsuche gezielt auf das nächsthöhere Tier."""
+        """Eskaliert bei leerer/schwacher Erstsuche gezielt auf `BrainTier.PAID`."""
+        _ = resolve_brain_tier(tier)
         clean_query = query.strip()
         if not clean_query:
             return []
         limit = max(1, min(max_results, MAX_DISCOVERED_ITEMS_PER_CHECK))
-        base_tier = resolve_brain_tier(tier)
-        next_tier = BrainTier.STANDARD if base_tier == BrainTier.FAST else BrainTier.DEEP
+        next_tier = BrainTier.PAID
         try:
             with ai_brain.connect() as brain:
                 search_res = brain.search(

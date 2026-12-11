@@ -104,7 +104,7 @@ class AlertRuleCompiler:
         user_prompt: str,
         notify_email: str = "",
         *,
-        ai_tier: AiBrainTier = AiBrainTier.STANDARD,
+        ai_tier: AiBrainTier = AiBrainTier.FREE,
     ) -> CompiledAlertDraft:
         """Erzeugt einen strukturierten Regel-Entwurf per KI oder lokaler Heuristik."""
         _ = notify_email
@@ -139,7 +139,7 @@ class AlertRuleCompiler:
         notify_on_first_match: bool = True,
         cooldown_minutes: int = DEFAULT_COOLDOWN_MINUTES,
         existing_id: str | None = None,
-        ai_tier: AiBrainTier = AiBrainTier.STANDARD,
+        ai_tier: AiBrainTier = AiBrainTier.FREE,
     ) -> AlertRule:
         """Baut aus einem Entwurf eine vollständig validierte, sofort ausführbare `AlertRule`."""
         clean_prompt = validate_user_prompt(user_prompt)

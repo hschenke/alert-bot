@@ -90,9 +90,8 @@ class AuthRole(StrEnum):
 
 
 class AiBrainTier(StrEnum):
-    """AI-Brain Stufe für KI-Analyse und Websuche pro Alert (`standard` ist Default)."""
+    """AI-Brain Modus für KI-Analyse und Websuche pro Alert (`free` ist Default)."""
 
-    FAST = "fast"
-    STANDARD = "standard"
-    DEEP = "deep"
+    FREE = "free"
+    PAID = "paid"
 
