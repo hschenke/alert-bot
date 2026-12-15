@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "alert-bot"
-version = "0.7.0"
+dynamic = ["version"]
 description = "Autonomer, KI-gestützter 24/7 Alert-Bot mit Streamlit Web-App, Turso Cloud-Persistenz, GitHub Actions Worker und E-Mail-Alarmierung."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -26,6 +26,13 @@ dev = [
     "ruff>=0.8.0",
     "pip-audit>=2.7.3",
 ]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "src.__version__.__version__"}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
