@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import time
+
+import ai_brain
 import streamlit as st
 
 from src.__version__ import __version__
 from src.config.settings import AppSettings, load_app_settings
+from src.detectors.brain_profile import AiBrainVersionDisplay, load_ai_brain_version_status
 from src.domain.enums import AuthRole
 from src.storage.repository import SqlAlertRepository, create_alert_repository
 from src.ui.auth_view import (
@@ -39,6 +43,40 @@ def _get_shared_repository(settings: AppSettings) -> SqlAlertRepository:
     return create_alert_repository(settings)
 
 
+_VERSION_STATUS_CACHE_TTL_SECONDS: float = 300.0
+
+
+def get_cached_ai_brain_version_status(force_reload: bool = False) -> AiBrainVersionDisplay:
+    """Loads the AI-Brain version status with a 300s `st.session_state` cache."""
+    configured = bool(ai_brain.is_configured())
+    now = time.monotonic()
+    cached = st.session_state.get("_ai_brain_version_status")
+    cached_ts = float(st.session_state.get("_ai_brain_version_status_ts") or 0.0)
+    cached_cfg = st.session_state.get("_ai_brain_version_status_configured")
+    if (
+        not force_reload
+        and isinstance(cached, AiBrainVersionDisplay)
+        and cached_cfg == configured
+        and (now - cached_ts) < _VERSION_STATUS_CACHE_TTL_SECONDS
+    ):
+        return cached
+
+    display = load_ai_brain_version_status()
+    if display.status != "Error":
+        st.session_state["_ai_brain_version_status"] = display
+        st.session_state["_ai_brain_version_status_ts"] = now
+        st.session_state["_ai_brain_version_status_configured"] = configured
+    return display
+
+
+def _render_sidebar_brain_version() -> None:
+    """Renders the live AI-Brain version caption and stale-version warning in the sidebar."""
+    display = get_cached_ai_brain_version_status()
+    st.caption(display.caption)
+    if display.warning:
+        st.warning(display.warning)
+
+
 def run_streamlit_app() -> None:
     """Initialisiert Seite, Authentifizierung, Navigation und die gewählte Teilansicht."""
     st.set_page_config(
@@ -56,6 +94,7 @@ def run_streamlit_app() -> None:
 
     with st.sidebar:
         render_brand_header("Alert-Bot", subtitle=f"v{__version__} • 24/7 Smart Monitoring")
+        _render_sidebar_brain_version()
         if role == AuthRole.READONLY:
             st.info("🔓 Read-Only View (Email Link)")
             if st.button("🔐 Admin Login", key="ro_sidebar_admin_login_btn", type="primary", use_container_width=True):

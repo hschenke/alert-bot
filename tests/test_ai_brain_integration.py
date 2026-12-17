@@ -10,12 +10,34 @@ import pytest
 from ai_brain import (
     BrainAuthError,
     BrainCitation,
+    BrainFetchedPage,
     BrainProviderError,
     BrainSearchResult,
     BrainTier,
+    BrainVersionStatus,
+    ExecutionMode,
+    ModelPreference,
+    PaidSearchMode,
+    ScrapeMode,
+    ToolCategory,
+    ToolSelectionMode,
+    build_stale_version_warning,
+    format_version_caption,
+    select_tools_for_search_policy,
 )
+from ai_brain.catalog import build_default_sequences, build_default_tools
 from pydantic import BaseModel
+from src.__version__ import __version__
 from src.config.settings import AppSettings
+from src.detectors.brain_profile import (
+    TASK_ALERT_EVAL,
+    TASK_ALERT_SEARCH,
+    TASK_ALERT_SEARCH_ESCALATED,
+    build_alert_bot_app_profile,
+    ensure_app_profile_registered,
+    load_ai_brain_version_status,
+    reset_profile_registration_cache,
+)
 from src.detectors.engine import AlertEvaluationEngine
 from src.detectors.http_client import SafeHttpFetcher, SafeHttpResponse
 from src.detectors.llm_gateway import (
@@ -54,6 +76,13 @@ SchemaT = TypeVar("SchemaT", bound=BaseModel)
 ENTRYPOINT = Path(__file__).resolve().parent.parent / "streamlit_app.py"
 
 
+@pytest.fixture(autouse=True)
+def _reset_brain_profile_cache() -> Any:
+    reset_profile_registration_cache()
+    yield
+    reset_profile_registration_cache()
+
+
 class _FakeBrainSession:
     """Kontextmanager-Stub für `ai_brain.connect()` mit Aufzeichnung aller Aufrufe."""
 
@@ -64,15 +93,28 @@ class _FakeBrainSession:
         structured_error: Exception | None = None,
         search_result: BrainSearchResult | None = None,
         search_error: Exception | None = None,
+        fetched_page: BrainFetchedPage | None = None,
+        version_status: BrainVersionStatus | None = None,
+        register_error: Exception | None = None,
     ) -> None:
         self.structured_result = structured_result
         self.structured_error = structured_error
         self.search_result = search_result
         self.search_error = search_error
+        self.fetched_page = fetched_page
+        self.version_status = version_status or BrainVersionStatus(
+            installed_version="0.45.1",
+            latest_version="0.45.1",
+            is_up_to_date=True,
+            status="Up to date",
+        )
+        self.register_error = register_error
         self.entered = False
         self.exited = False
         self.structured_calls: list[dict[str, Any]] = []
         self.search_calls: list[dict[str, Any]] = []
+        self.fetch_calls: list[str] = []
+        self.registered_profiles: list[Any] = []
 
     def __enter__(self) -> _FakeBrainSession:
         self.entered = True
@@ -81,6 +123,20 @@ class _FakeBrainSession:
     def __exit__(self, *args: object) -> None:
         self.exited = True
 
+    def register_app_profile(self, profile: Any) -> Any:
+        if self.register_error is not None:
+            raise self.register_error
+        self.registered_profiles.append(profile)
+        return profile
+
+    def get_version_status(self) -> BrainVersionStatus:
+        return self.version_status
+
+    def fetch_page(self, url: str) -> BrainFetchedPage:
+        self.fetch_calls.append(url)
+        assert self.fetched_page is not None
+        return self.fetched_page
+
     def generate_structured(
         self,
         prompt: str,
@@ -88,6 +144,7 @@ class _FakeBrainSession:
         *,
         tier: BrainTier | str = BrainTier.FREE,
         system_instruction: str = "",
+        task: str | None = None,
     ) -> tuple[SchemaT, str]:
         self.structured_calls.append(
             {
@@ -95,6 +152,7 @@ class _FakeBrainSession:
                 "schema_cls": schema_cls,
                 "tier": tier,
                 "system_instruction": system_instruction,
+                "task": task,
             }
         )
         if self.structured_error is not None:
@@ -108,12 +166,14 @@ class _FakeBrainSession:
         *,
         tier: BrainTier | str = BrainTier.FREE,
         max_results: int = 8,
+        task: str | None = None,
     ) -> BrainSearchResult:
         self.search_calls.append(
             {
                 "query": query,
                 "tier": tier,
                 "max_results": max_results,
+                "task": task,
             }
         )
         if self.search_error is not None:
@@ -427,6 +487,7 @@ class TestBrainWebSearchProvider:
                 "query": "BKK firmus Zusatzbeitrag",
                 "tier": BrainTier.FREE,
                 "max_results": 5,
+                "task": TASK_ALERT_SEARCH,
             }
         ]
         assert len(items) == 2
@@ -588,6 +649,7 @@ class TestPerAlertAiBrainOptionsUI:
         monkeypatch.setenv("SQLITE_PATH", str(db_file))
         monkeypatch.setenv("TURSO_URL", "")
         monkeypatch.setenv("TURSO_KEY", "")
+        monkeypatch.setenv("AI_BRAIN_KEY", "")
         monkeypatch.setenv("APP_PASSWORD", "")
         monkeypatch.setenv("GEMINI_API_KEY", "")
         monkeypatch.setenv("WORKER_MODE", "github")
@@ -660,3 +722,364 @@ class TestPerAlertAiBrainOptionsUI:
         assert new_tier_box.value == AiBrainTier.FREE
         assert list(new_tier_box.options) == ["Free", "Paid"]
         assert not any(c.key == "new_alert_ai_paid" for c in at.checkbox)
+
+
+class TestAlertBotAppProfileAndTaskRouting:
+    def test_app_profile_spec_and_tool_filtering(self) -> None:
+        profile = build_alert_bot_app_profile()
+        assert profile is not None
+        assert profile.app_id == "alert-bot"
+        assert profile.display_name == "Alert-Bot"
+        assert profile.icon == "🚨"
+        assert profile.app_version == __version__
+        assert [t.task_id for t in profile.tasks] == [
+            TASK_ALERT_SEARCH,
+            TASK_ALERT_SEARCH_ESCALATED,
+            TASK_ALERT_EVAL,
+        ]
+
+        search_task = profile.get_task(TASK_ALERT_SEARCH)
+        escalated_task = profile.get_task(TASK_ALERT_SEARCH_ESCALATED)
+        eval_task = profile.get_task(TASK_ALERT_EVAL)
+        assert search_task is not None
+        assert escalated_task is not None
+        assert eval_task is not None
+
+        assert search_task.search.allowed_categories == [
+            ToolCategory.WEB_SEARCH,
+            ToolCategory.NEWS_SEARCH,
+        ]
+        assert search_task.search.max_search_tools == 2
+        assert search_task.search.selection_mode == ToolSelectionMode.PRIORITY
+        assert search_task.search.allow_trailing_tools is False
+        assert search_task.search.scrape_mode == ScrapeMode.OFF
+        assert search_task.search.paid_search == PaidSearchMode.OFF
+        assert search_task.search.default_source_scope is None
+
+        assert escalated_task.search.allowed_categories == search_task.search.allowed_categories
+        assert escalated_task.search.max_search_tools == 2
+        assert escalated_task.search.selection_mode == ToolSelectionMode.PRIORITY
+        assert escalated_task.search.allow_trailing_tools is False
+        assert escalated_task.search.scrape_mode == ScrapeMode.OFF
+        assert escalated_task.search.paid_search == PaidSearchMode.FREE_FIRST
+        assert escalated_task.search.default_source_scope is None
+
+        assert eval_task.is_structured is True
+        assert eval_task.paid_execution_mode == ExecutionMode.SINGLE
+        assert eval_task.model_preference == ModelPreference.FAST_CHEAP
+
+        tools = build_default_tools()
+        seqs = build_default_sequences()
+
+        free_selected = select_tools_for_search_policy(
+            tools, seqs[BrainTier.FREE], search_task.search, allow_paid=False
+        )
+        free_ids = {t.id for t in free_selected}
+        assert free_ids
+        assert free_ids.isdisjoint({"arxiv_api", "wikipedia_api", "open_meteo", "serper_search", "tavily_search", "firecrawl_search"})
+        assert all(t.category in {ToolCategory.WEB_SEARCH, ToolCategory.NEWS_SEARCH} for t in free_selected)
+
+        paid_selected = select_tools_for_search_policy(
+            tools, seqs[BrainTier.PAID], escalated_task.search, allow_paid=True
+        )
+        paid_ids = [t.id for t in paid_selected]
+        assert set(paid_ids).isdisjoint({"arxiv_api", "wikipedia_api", "open_meteo"})
+        first_paid_idx = next(i for i, t in enumerate(paid_selected) if t.paid_cost_per_1k > 0)
+        last_free_idx = max(i for i, t in enumerate(paid_selected) if t.paid_cost_per_1k == 0)
+        assert last_free_idx < first_paid_idx
+        assert any(tid in paid_ids for tid in ("serper_search", "tavily_search", "firecrawl_search"))
+
+    def test_explicit_caller_idempotent_registration_and_task_call_sites(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        connect_callers: list[str] = []
+        search_res = BrainSearchResult(
+            query="Goldpreis",
+            tier=BrainTier.FREE,
+            citations=[
+                BrainCitation(
+                    url="https://finance.example.com/gold",
+                    title="Goldpreis",
+                    snippet="2.350 €",
+                )
+            ],
+        )
+        eval_res = CompiledAlertDraft(
+            title="Goldpreis",
+            detector_type="price_threshold",
+            condition_description="Goldpreis <= 2400 €",
+        )
+        fake_brain = _FakeBrainSession(
+            structured_result=eval_res,
+            search_result=search_res,
+            fetched_page=BrainFetchedPage(
+                url="https://example.com",
+                title="Page",
+                text_content="Content",
+                extractor_used="jina_reader",
+            ),
+        )
+
+        def _connect(*, caller: str = "") -> _FakeBrainSession:
+            connect_callers.append(caller)
+            return fake_brain
+
+        monkeypatch.setattr(ai_brain, "connect", _connect)
+
+        provider = BrainWebSearchProvider(http_fetcher=_StubHttpFetcher())
+        provider.search("Goldpreis", max_results=4, tier="free")
+        provider.search_escalated("Goldpreis", max_results=4, tier="free")
+        provider.fetch_page_fallback("https://example.com")
+
+        gw = BrainAlertGateway()
+        gw.generate_structured("prompt", "sys", CompiledAlertDraft)
+        gw.generate_grounded_structured("Suchfokus: Goldpreis", "sys", CompiledAlertDraft, tier="paid")
+
+        assert connect_callers == ["Alert-Bot"] * 5
+        assert len(fake_brain.registered_profiles) == 1
+        assert fake_brain.registered_profiles[0].app_id == "alert-bot"
+        assert [c["task"] for c in fake_brain.search_calls] == [
+            TASK_ALERT_SEARCH,
+            TASK_ALERT_SEARCH_ESCALATED,
+            TASK_ALERT_SEARCH,
+        ]
+        assert fake_brain.search_calls[1]["tier"] == BrainTier.PAID
+        assert [c["task"] for c in fake_brain.structured_calls] == [
+            TASK_ALERT_EVAL,
+            TASK_ALERT_EVAL,
+        ]
+
+        assert ensure_app_profile_registered(fake_brain, force=True) is True
+        assert len(fake_brain.registered_profiles) == 2
+
+    def test_registration_error_does_not_abort_search_or_llm(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        search_res = BrainSearchResult(
+            query="Goldpreis",
+            tier=BrainTier.FREE,
+            citations=[
+                BrainCitation(
+                    url="https://finance.example.com/gold",
+                    title="Goldpreis",
+                    snippet="2.350 €",
+                )
+            ],
+        )
+        eval_res = CompiledAlertDraft(
+            title="Goldpreis",
+            detector_type="price_threshold",
+            condition_description="<= 2400 €",
+        )
+        fake_brain = _FakeBrainSession(
+            structured_result=eval_res,
+            search_result=search_res,
+            register_error=BrainProviderError("turso busy"),
+        )
+        monkeypatch.setattr(ai_brain, "connect", lambda *, caller="": fake_brain)
+
+        items = BrainWebSearchProvider(http_fetcher=_StubHttpFetcher()).search("Goldpreis")
+        assert len(items) == 1
+        assert BrainAlertGateway().generate_structured("p", "s", CompiledAlertDraft) == eval_res
+
+
+class TestAiBrainBackwardCompatibility:
+    def test_legacy_brain_without_caller_profile_or_task_params_still_works(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        search_res = BrainSearchResult(
+            query="Legacy",
+            tier=BrainTier.FREE,
+            citations=[
+                BrainCitation(url="https://example.com/legacy", title="Legacy", snippet="OK")
+            ],
+        )
+        eval_res = CompiledAlertDraft(
+            title="Legacy",
+            detector_type="web_search",
+            condition_description="Legacy ok",
+        )
+
+        class _LegacyBrain:
+            def __init__(self) -> None:
+                self.search_calls: list[tuple[str, BrainTier | str, int]] = []
+                self.structured_calls: list[tuple[str, type[Any]]] = []
+
+            def __enter__(self) -> _LegacyBrain:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+            def search(self, query: str, *, tier: BrainTier | str = BrainTier.FREE, max_results: int = 8) -> BrainSearchResult:
+                self.search_calls.append((query, tier, max_results))
+                return search_res
+
+            def generate_structured(
+                self,
+                prompt: str,
+                schema_cls: type[SchemaT],
+                *,
+                tier: BrainTier | str = BrainTier.FREE,
+                system_instruction: str = "",
+            ) -> tuple[SchemaT, str]:
+                _ = (tier, system_instruction)
+                self.structured_calls.append((prompt, schema_cls))
+                return eval_res, "legacy-model"  # type: ignore[return-value]
+
+        legacy_brain = _LegacyBrain()
+        monkeypatch.setattr(ai_brain, "is_configured", lambda: True)
+        monkeypatch.setattr(ai_brain, "connect", lambda: legacy_brain)
+
+        items = BrainWebSearchProvider(http_fetcher=_StubHttpFetcher()).search("Legacy", max_results=3)
+        assert len(items) == 1
+        assert legacy_brain.search_calls == [("Legacy", BrainTier.FREE, 3)]
+
+        out = BrainAlertGateway().generate_structured("p", "s", CompiledAlertDraft)
+        assert out == eval_res
+        assert len(legacy_brain.structured_calls) == 1
+
+        display = load_ai_brain_version_status()
+        assert display.status == "Legacy"
+        assert display.warning is None
+        assert f"v{ai_brain.__version__}" in display.caption
+
+    def test_missing_profile_classes_or_zero_arg_register_returns_false_cleanly(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class _ZeroArgRegisterBrain:
+            def register_app_profile(self) -> None:
+                raise AssertionError("should not be called when taking 0 args")
+
+        assert ensure_app_profile_registered(_ZeroArgRegisterBrain()) is False
+
+        monkeypatch.setattr(ai_brain, "AppProfileSpec", None)
+        assert build_alert_bot_app_profile() is None
+        assert ensure_app_profile_registered(_FakeBrainSession()) is False
+
+
+class TestSidebarVersionStatus:
+    @staticmethod
+    def _setup_empty_db_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str) -> None:
+        db_file = tmp_path / name
+        repo = SqlAlertRepository(SqliteExecutor(db_file))
+        repo.close()
+        monkeypatch.setenv("SQLITE_PATH", str(db_file))
+        monkeypatch.setenv("TURSO_URL", "")
+        monkeypatch.setenv("TURSO_KEY", "")
+        monkeypatch.setenv("AI_BRAIN_KEY", "")
+        monkeypatch.setenv("APP_PASSWORD", "")
+        monkeypatch.setenv("WORKER_MODE", "github")
+
+    def test_sidebar_shows_offline_status_when_unconfigured(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        self._setup_empty_db_env(monkeypatch, tmp_path, "ver_offline.db")
+        monkeypatch.setattr(ai_brain, "is_configured", lambda: False)
+
+        at = AppTest.from_file(ENTRYPOINT).run()
+        assert not at.exception
+        assert any("Offline" in c.value and f"v{ai_brain.__version__}" in c.value for c in at.sidebar.caption)
+        assert len(at.sidebar.warning) == 0
+
+    def test_sidebar_shows_up_to_date_and_stale_warning_when_configured(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        self._setup_empty_db_env(monkeypatch, tmp_path, "ver_online.db")
+        up_to_date = BrainVersionStatus(
+            installed_version="0.45.1",
+            latest_version="0.45.1",
+            is_up_to_date=True,
+            status="Up to date",
+        )
+        fake_ok = _FakeBrainSession(version_status=up_to_date)
+        monkeypatch.setattr(ai_brain, "is_configured", lambda: True)
+        monkeypatch.setattr(ai_brain, "connect", lambda *, caller="": fake_ok)
+
+        at = AppTest.from_file(ENTRYPOINT).run()
+        assert not at.exception
+        assert any(format_version_caption(up_to_date) == c.value for c in at.sidebar.caption)
+        assert len(at.sidebar.warning) == 0
+
+        stale = BrainVersionStatus(
+            installed_version="0.44.0",
+            latest_version="0.45.1",
+            is_up_to_date=False,
+            status="Update available",
+        )
+        fake_stale = _FakeBrainSession(version_status=stale)
+        monkeypatch.setattr(ai_brain, "connect", lambda *, caller="": fake_stale)
+
+        at_stale = AppTest.from_file(ENTRYPOINT).run()
+        assert not at_stale.exception
+        assert any(format_version_caption(stale) == c.value for c in at_stale.sidebar.caption)
+        expected_warning = build_stale_version_warning(stale)
+        assert expected_warning is not None
+        assert any(expected_warning == w.value for w in at_stale.sidebar.warning)
+
+    def test_version_status_cache_ttl_300s_and_error_not_cached(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import src.ui.app as ui_app
+
+        class _FakeSt:
+            def __init__(self) -> None:
+                self.session_state: dict[str, Any] = {}
+
+        fake_st = _FakeSt()
+        monkeypatch.setattr(ui_app, "st", fake_st)
+        monkeypatch.setattr(ai_brain, "is_configured", lambda: True)
+
+        now_box = {"t": 1000.0}
+        monkeypatch.setattr(ui_app.time, "monotonic", lambda: now_box["t"])
+
+        calls = {"n": 0}
+
+        def _fake_load() -> Any:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ui_app.AiBrainVersionDisplay(
+                    caption=f"AI-Brain `v{ai_brain.__version__}`",
+                    installed_version=ai_brain.__version__,
+                    status="Error",
+                )
+            return ui_app.AiBrainVersionDisplay(
+                caption="AI-Brain `v0.45.1` · Up to date",
+                installed_version="0.45.1",
+                latest_version="0.45.1",
+                status="Up to date",
+            )
+
+        monkeypatch.setattr(ui_app, "load_ai_brain_version_status", _fake_load)
+
+        # Error status must not be cached
+        first = ui_app.get_cached_ai_brain_version_status()
+        assert first.status == "Error"
+        assert "_ai_brain_version_status" not in fake_st.session_state
+
+        # Valid status is cached for 300s
+        second = ui_app.get_cached_ai_brain_version_status()
+        assert second.status == "Up to date"
+        assert calls["n"] == 2
+
+        now_box["t"] = 1299.0
+        third = ui_app.get_cached_ai_brain_version_status()
+        assert third == second
+        assert calls["n"] == 2
+
+        now_box["t"] = 1301.0
+        fourth = ui_app.get_cached_ai_brain_version_status()
+        assert fourth.status == "Up to date"
+        assert calls["n"] == 3
+
+        # Real BrainError falls back cleanly to installed package version
+        monkeypatch.undo()
+        monkeypatch.setattr(ai_brain, "is_configured", lambda: True)
+        monkeypatch.setattr(
+            ai_brain,
+            "connect",
+            lambda *, caller="": (_ for _ in ()).throw(BrainProviderError("network timeout")),
+        )
+        err_display = load_ai_brain_version_status()
+        assert err_display.status == "Error"
+        assert f"v{ai_brain.__version__}" in err_display.caption

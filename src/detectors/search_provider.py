@@ -13,6 +13,13 @@ import ai_brain
 from ai_brain import BrainError, BrainTier
 
 from src.config.constants import MAX_DISCOVERED_ITEMS_PER_CHECK
+from src.detectors.brain_profile import (
+    TASK_ALERT_SEARCH,
+    TASK_ALERT_SEARCH_ESCALATED,
+    call_brain_search,
+    connect_ai_brain,
+    ensure_app_profile_registered,
+)
 from src.detectors.diagnostics import SearchDiagnostics
 from src.detectors.free_search_parsers import (
     parse_ddg_html,
@@ -287,11 +294,14 @@ class BrainWebSearchProvider:
         limit = max(1, min(max_results, MAX_DISCOVERED_ITEMS_PER_CHECK))
         tier_enum = resolve_brain_tier(tier)
         try:
-            with ai_brain.connect() as brain:
-                search_res = brain.search(
+            with connect_ai_brain() as brain:
+                ensure_app_profile_registered(brain)
+                search_res = call_brain_search(
+                    brain,
                     clean_query,
                     tier=tier_enum,
                     max_results=limit,
+                    task=TASK_ALERT_SEARCH,
                 )
         except BrainError as exc:
             logger.warning("AI-Brain Websuche fehlgeschlagen (%s) – nutze FreeWebSearchProvider.", exc)
@@ -313,11 +323,14 @@ class BrainWebSearchProvider:
         limit = max(1, min(max_results, MAX_DISCOVERED_ITEMS_PER_CHECK))
         next_tier = BrainTier.PAID
         try:
-            with ai_brain.connect() as brain:
-                search_res = brain.search(
+            with connect_ai_brain() as brain:
+                ensure_app_profile_registered(brain)
+                search_res = call_brain_search(
+                    brain,
                     clean_query,
                     tier=next_tier,
                     max_results=limit,
+                    task=TASK_ALERT_SEARCH_ESCALATED,
                 )
         except BrainError as exc:
             logger.warning("AI-Brain Eskalation (%s) fehlgeschlagen (%s) – nutze Free-Fallback.", next_tier.value, exc)
@@ -327,7 +340,8 @@ class BrainWebSearchProvider:
     def fetch_page_fallback(self, url: str) -> tuple[str, str, str] | None:
         """Lädt blockierte/JS-lastige Seiten über `ai_brain.fetch_page`."""
         try:
-            with ai_brain.connect() as brain:
+            with connect_ai_brain() as brain:
+                ensure_app_profile_registered(brain)
                 page = brain.fetch_page(url)
                 if page.text_content.strip():
                     return page.url, page.text_content, page.extractor_used or "ai_brain_fetch"

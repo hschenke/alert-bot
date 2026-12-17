@@ -20,6 +20,14 @@ from src.config.constants import (
     RETRY_BACKOFF_BASE_SECONDS,
 )
 from src.config.settings import AppSettings
+from src.detectors.brain_profile import (
+    TASK_ALERT_EVAL,
+    TASK_ALERT_SEARCH,
+    call_brain_generate_structured,
+    call_brain_search,
+    connect_ai_brain,
+    ensure_app_profile_registered,
+)
 from src.domain.exceptions import LLMProviderError
 from src.security.sanitization import sanitize_display_url
 
@@ -399,12 +407,15 @@ class BrainAlertGateway:
         """Erzeugt validierten JSON-Structured-Output über `ai_brain` gemäß Alert-Tier."""
         tier_enum = resolve_brain_tier(tier)
         try:
-            with ai_brain.connect() as brain:
-                return brain.generate_structured(
+            with connect_ai_brain() as brain:
+                ensure_app_profile_registered(brain)
+                return call_brain_generate_structured(
+                    brain,
                     prompt,
                     schema_cls,
                     tier=tier_enum,
                     system_instruction=system_instruction,
+                    task=TASK_ALERT_EVAL,
                 )[0]
         except BrainError as exc:
             logger.warning("AI-Brain Struktur-Aufruf fehlgeschlagen: %s", exc)
@@ -433,11 +444,13 @@ class BrainAlertGateway:
         synthesis_prompt = _build_synthesis_prompt(prompt, grounded_text, citations)
         tier_enum = resolve_brain_tier(tier)
         try:
-            return brain.generate_structured(
+            return call_brain_generate_structured(
+                brain,
                 synthesis_prompt,
                 schema_cls,
                 tier=tier_enum,
                 system_instruction=system_instruction,
+                task=TASK_ALERT_EVAL,
             )[0]
         except BrainError as exc:
             fallback = self._resolve_fallback()
@@ -471,9 +484,15 @@ class BrainAlertGateway:
         citations: list[tuple[str, str]] = []
         tier_enum = resolve_brain_tier(tier)
         try:
-            with ai_brain.connect() as brain:
+            with connect_ai_brain() as brain:
+                ensure_app_profile_registered(brain)
                 try:
-                    search_res = brain.search(query, tier=tier_enum)
+                    search_res = call_brain_search(
+                        brain,
+                        query,
+                        tier=tier_enum,
+                        task=TASK_ALERT_SEARCH,
+                    )
                     grounded_text, citations = _format_brain_citations(search_res.citations)
                 except Exception as exc:
                     logger.warning("AI-Brain Websuche fehlgeschlagen: %s", exc)

@@ -101,8 +101,9 @@ class _FakeBrainMultiPass:
         *,
         tier: BrainTier | str = BrainTier.FREE,
         max_results: int = 8,
+        task: str | None = None,
     ) -> BrainSearchResult:
-        self.search_calls.append({"query": query, "tier": tier})
+        self.search_calls.append({"query": query, "tier": tier, "task": task})
         if tier in {BrainTier.PAID, "paid"} and self.paid_result is not None:
             return self.paid_result
         return self.free_result
@@ -318,6 +319,8 @@ class TestLowSignalFallbackAndEscalation:
         assert "paid" in finding.diagnostics.provider
         assert fake_brain.search_calls[1]["query"] == "BKK Firmus Zusatzbeitrag"
         assert fake_brain.search_calls[1]["tier"] == BrainTier.PAID
+        assert fake_brain.search_calls[0]["task"] == "alert_search"
+        assert fake_brain.search_calls[1]["task"] == "alert_search_escalated"
 
     def test_price_detector_uses_ai_brain_fetch_page_fallback_on_http_403(
         self, monkeypatch: pytest.MonkeyPatch
@@ -491,6 +494,7 @@ class TestDiagnosticsPersistenceMigrationAndUI:
         monkeypatch.setenv("SQLITE_PATH", str(db_file))
         monkeypatch.setenv("TURSO_URL", "")
         monkeypatch.setenv("TURSO_KEY", "")
+        monkeypatch.setenv("AI_BRAIN_KEY", "")
         monkeypatch.setenv("APP_PASSWORD", "")
         monkeypatch.setenv("WORKER_MODE", "github")
 

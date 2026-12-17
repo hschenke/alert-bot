@@ -71,6 +71,7 @@ class TestEmailLinkAdminFlowAndRectification:
         monkeypatch.setenv("SQLITE_PATH", str(db_file))
         monkeypatch.setenv("TURSO_URL", "")
         monkeypatch.setenv("TURSO_KEY", "")
+        monkeypatch.setenv("AI_BRAIN_KEY", "")
         monkeypatch.setenv("APP_PASSWORD", secret_pw)
         monkeypatch.setenv("WORKER_MODE", "github")
 
@@ -135,6 +136,7 @@ class TestEmailLinkAdminFlowAndRectification:
         monkeypatch.setenv("SQLITE_PATH", str(db_file))
         monkeypatch.setenv("TURSO_URL", "")
         monkeypatch.setenv("TURSO_KEY", "")
+        monkeypatch.setenv("AI_BRAIN_KEY", "")
         monkeypatch.setenv("APP_PASSWORD", secret_pw)
         monkeypatch.setenv("WORKER_MODE", "github")
 
@@ -164,6 +166,7 @@ class TestEmailLinkAdminFlowAndRectification:
         monkeypatch.setenv("SQLITE_PATH", str(db_file))
         monkeypatch.setenv("TURSO_URL", "")
         monkeypatch.setenv("TURSO_KEY", "")
+        monkeypatch.setenv("AI_BRAIN_KEY", "")
         monkeypatch.setenv("APP_PASSWORD", "")
         monkeypatch.setenv("WORKER_MODE", "github")
 
@@ -202,6 +205,7 @@ class TestEmailLinkAdminFlowAndRectification:
         monkeypatch.setenv("SQLITE_PATH", str(db_file))
         monkeypatch.setenv("TURSO_URL", "")
         monkeypatch.setenv("TURSO_KEY", "")
+        monkeypatch.setenv("AI_BRAIN_KEY", "")
         monkeypatch.setenv("APP_PASSWORD", "")
         monkeypatch.setenv("WORKER_MODE", "github")
 
